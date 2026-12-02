@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="description" content="Take the 567-item English MMPI-2 questionnaire or the 370-item short form. View U.S. T-score profiles and download a results image.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MMPI-2 Online Questionnaire · English, U.S. Norms</title>
+  <link rel="canonical" href="https://mmpi-chn.github.io/en-us/">
+  <script src="../origin_js/my_data.js"></script>
+  <script src="../origin_js/mmpi_cn_norms.js"></script>
+  <script src="../origin_js/my_script.js"></script>
+  <script src="../origin_js/paste_answers.js"></script>
+  <script src="../copy_files/Chart-2.9.4.min.js"></script>
+  <script src="../origin_js/result_export.js"></script>
+  <script src="../origin_js/profile_layout.js"></script>
+  <script src="../origin_js/en_us.js"></script>
+  <link rel="icon" href="../logo.jpg">
+  <style>
+	body {background-color: #1b1f22;
+        /*background-image: linear-gradient(#1b1f22, #708090);*/
+    }
+
+    .modal {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 60%;
+      height: 60%;
+      background-color: rgba(203, 222, 211, 0.5);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 9999;
+
+
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+    }
+
+    .modal-content {
+      background-color: rgb(204, 210, 199);
+      padding: 20px;
+      border-radius: 5px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+      font-family:Times New Roman,Hei,Kaiti;
+      text-align: center;
+    }
+
+
+    .modal-content h1 {
+      margin-top: 0;
+      text-align: center;
+    }
+
+    .modal-content p {
+      text-align: left;
+      margin-bottom: 0;
+    }
+
+
+    .modal-close {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      cursor: pointer;
+    }
+
+    .modal-close:before {
+      content: "×";
+      font-size: 24px;
+    }
+
+    /* 2026-11 手机适配：窄屏下开屏提示框不再超出屏幕左右两边；内容过长时在框内上下滚动 */
+    @media (max-width: 600px) {
+      h1 { font-size: 1.5em; }   /* 页面大标题原为 4rem，320px 宽时会撑出横向滚动 */
+      .modal {
+        width: 92%;
+        height: auto;
+        max-height: 88vh;
+        overflow-y: auto;
+        align-items: flex-start;
+      }
+      .modal-content { padding: 16px 14px; }
+      .modal-content h1 { font-size: 1.6rem; margin-right: 1.2rem; }
+      .modal-content .my_button { font-size: 0.95rem; padding: 8px 10px; max-width: 100%; white-space: normal; }
+    }
+
+    /* 2026-11 手机适配：完整技术表比手机屏幕宽，让它在自己的框里左右滑动，整页不再左右晃。
+       桌面上表格放得下，不受影响。 */
+    #score-results > section {
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    /* 2026-11 手机适配：出分前画布是浏览器默认的 300px 宽，320px 屏幕上会比容器宽出 3px */
+    #myCharts canvas { max-width: 100%; }
+
+  </style>
+  <style>
+    label {
+        margin-right: 15px;
+        line-height: 32px;
+      }
+
+    input[type="radio"] {
+        appearance: none;
+
+        border-radius: 50%;
+        width: 16px;
+        height: 16px;
+
+        border: 2px solid #999;
+        transition: 0.2s all linear;
+        margin-right: 5px;
+
+        position: relative;
+        top: 4px;
+      }
+
+      input:checked {
+        border: 6px solid #B0C4DE;
+      }
+
+      .answer-instruction {
+        box-sizing: border-box;
+        max-width: 820px;
+        margin: 0 auto 1.5rem;
+        padding: 0.65rem 1rem;
+        border-left: 3px solid #87CEEB;
+        background: rgba(176, 196, 222, 0.08);
+        color: #B0C4DE;
+        font-size: 1rem;
+        line-height: 1.6;
+        text-align: left;
+      }
+
+      .question-language-control {
+        font-size: 1.2rem;
+      }
+
+      #question-language {
+        max-width: 100%;
+        padding: 0.3rem 0.5rem;
+        border: 1px solid #708090;
+        border-radius: 4px;
+        background: #1b1f22;
+        color: #F0F8FF;
+        font: inherit;
+      }
+
+      #question-language:focus-visible {
+        outline: 2px solid #87CEEB;
+        outline-offset: 3px;
+      }
+
+      .question-language-note {
+        box-sizing: border-box;
+        max-width: 820px;
+        margin: 0.5rem auto 1.5rem;
+        padding: 0 1rem;
+        color: #B0C4DE;
+        font-size: 1rem;
+        line-height: 1.6;
+      }
+
+      /* 2026-11 新增：粘贴原始选项重新出分 */
+      .saved-answers {
+        box-sizing: border-box;
+        max-width: 820px;
+        margin: 0 auto 1.5rem;
+        padding: 0 1rem;
+        color: #B0C4DE;
+        font-size: 1rem;
+        line-height: 1.6;
+        text-align: left;
+      }
+      .saved-answers summary {
+        cursor: pointer;
+        text-align: center;
+        color: #87CEEB;
+      }
+      .saved-answers summary:focus-visible,
+      .saved-answers textarea:focus-visible,
+      .saved-answers-button:focus-visible {
+        outline: 2px solid #87CEEB;
+        outline-offset: 3px;
+      }
+      .saved-answers textarea {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 0.4rem 0.5rem;
+        border: 1px solid #708090;
+        border-radius: 4px;
+        background: #1b1f22;
+        color: #F0F8FF;
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 1rem;   /* 不小于 16px，避免 iOS 聚焦时自动放大页面 */
+        word-break: break-all;
+      }
+      .saved-answers-button {
+        display: block;
+        margin: 0.5rem auto 0;
+        padding: 0.35rem 1rem;
+        border: 1px solid #708090;
+        border-radius: 4px;
+        background: #2b3a42;
+        color: #F0F8FF;
+        font: inherit;
+        cursor: pointer;
+      }
+      .saved-answers-status { min-height: 1.6em; margin: 0.5rem 0 0; text-align: center; overflow-wrap: anywhere; }
+      .saved-answers-status--error { color: #ff8a80; }
+
+      .question-ui--en,
+      body[data-question-language="en"] .question-text--zh,
+      body[data-question-language="en"] .question-ui--zh,
+      body[data-question-language="zh"] .question-text--en {
+        display: none;
+      }
+
+      body[data-question-language="en"] .question-ui--en {
+        display: inline;
+      }
+
+      .answer-options {
+        display: inline-flex;
+        gap: 8px;
+        margin-top: 5px;
+      }
+
+      .answer-option {
+        position: relative;
+        display: inline-flex;
+        margin: 0;
+        line-height: normal;
+        cursor: pointer;
+      }
+
+      .answer-option input[type="radio"] {
+        position: absolute;
+        top: auto;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .answer-option__surface {
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 58px;
+        min-height: 35px;
+        padding: 0.28rem 0.6rem;
+        border: 2px solid #708090;
+        border-radius: 6px;
+        color: #F0F8FF;
+        font-size: 1.2rem;
+        transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+      }
+
+      .answer-option:hover .answer-option__surface {
+        border-color: #B0C4DE;
+        background: rgba(176, 196, 222, 0.12);
+      }
+
+      .answer-option input[type="radio"]:checked + .answer-option__surface {
+        border-color: #87CEEB;
+        background: #B0C4DE;
+        color: #1B1F22;
+      }
+
+      .answer-option input[type="radio"]:focus-visible + .answer-option__surface {
+        outline: 2px solid #87CEEB;
+        outline-offset: 3px;
+      }
+
+      /* from web... */
+      .my_button {
+        border-radius: 12px;
+        padding: 8px 12px;
+        text-align: center;
+        text-decoration: none;
+        display: inline-block;
+        font-size: 1.2rem;
+        margin: 4px 2px;
+        -webkit-transition-duration: 0.4s; /* Safari */
+        transition-duration: 0.4s;
+        cursor: pointer;
+        font-family:Arial,Kaiti;
+    }
+
+    .my_button {
+        background-color: #696969;
+        color: white;
+        border: 2px solid #B0C4DE;
+    }
+
+    .my_button:hover {
+        background-color: #B0C4DE;
+        color: white;
+    }
+  </style>
+  <style>
+    body {
+      margin: 1rem;
+      color: #F0F8FF;
+      font-family: Arial, sans-serif;
+      text-align: center;
+    }
+    a { color: #87CEEB; }
+    #config-form label { display: inline-block; margin: 0 0.4em; }
+    #select_all { font-size: 1.2rem; }
+    #myCharts { width: 90%; margin: 2rem auto; }
+    #myCharts canvas + canvas { margin-top: 2rem; }
+    #myCharts [hidden] { display: none; }
+    #score-results { max-width: 1100px; margin: 2rem auto; }
+    #score-results > section { margin: 1.5rem auto; }
+    #score-results table { color: #1b1f22; background: #B0C4DE; }
+    #score-results table + table { margin-top: 1.5rem !important; }
+    #us-basic-scores { margin: 1rem auto; border-collapse: collapse; }
+    #us-basic-scores th, #us-basic-scores td { border: 1px solid #708090; padding: 0.4rem 0.6rem; }
+    #us-basic-scores .elevated { color: #8b0000; font-weight: bold; }
+    #us-raw-answers { display: block; overflow-wrap: anywhere; }
+    .us-reading-notes {
+      box-sizing: border-box;
+      padding: 0.75rem 1rem;
+      border-left: 3px solid #87CEEB;
+      background: rgba(176, 196, 222, 0.08);
+      text-align: left;
+      line-height: 1.5;
+    }
+    .us-reading-notes h3 { margin-top: 0; }
+    .us-reading-notes ul { margin-bottom: 0; padding-left: 1.5rem; }
+    .us-reading-notes li + li { margin-top: 0.4rem; }
+  </style>
+</head>
+<body data-question-language="en">
+  <header>
+    <a href="../MMPI-1-test.html" lang="zh-CN">中文版 →</a>
+    <h1>MMPI-2 Questionnaire · U.S. Norms</h1>
+    <p class="answer-instruction">Decide whether each statement is true or false for you. Read the whole statement, including words such as “not” and “never”. The results are for informational use only.</p>
+  </header>
+
+  <form id="config-form" name="config">
+    <p>
+      Sex used for scoring<br>
+      <label><input type="radio" name="gender" value="M" onclick="set_gender(0);" checked>Male</label>
+      <label><input type="radio" name="gender" value="F" onclick="set_gender(1);">Female</label>
+    </p>
+    <p>
+      Questionnaire length<br>
+      <label><input type="radio" name="testform" value="L" onclick="use_long_form(true);" checked>Full (567 items)</label>
+      <label><input type="radio" name="testform" value="S" onclick="use_long_form(false);">Short (370 items)</label>
+    </p>
+
+    <details class="saved-answers">
+      <summary>Paste saved answers</summary>
+      <p id="saved-answers-hint" class="saved-answers-hint">Paste the answer string from the bottom of the English or Chinese results page, including the first 0 or 1.</p>
+      <textarea id="saved-answers-input" rows="4" spellcheck="false" autocomplete="off" placeholder="0,T,F,T,..." aria-label="Saved answers" aria-describedby="saved-answers-hint"></textarea>
+      <button type="button" class="saved-answers-button" onclick="apply_saved_answers('en');">Score saved answers</button>
+      <p id="saved-answers-status" class="saved-answers-status" role="status" aria-live="polite"></p>
+    </details>
+  </form>
+
+  <!-- 更换表单地址时，请同时更新 MMPI-1-test.html。 -->
+  <form id="select_all" name="questions" onsubmit="return validateForm()" action="https://formspree.io/f/mgebzeqq" method="POST">
+    <input type="hidden" name="invisible_question" id="invisible_question" value="0">
+    <input type="hidden" name="norm_version" value="en-us">
+    <script>my_doc_write_all_questions();</script>
+
+    <p class="answer-instruction">“Show my results” scores your answers on this page. “Send results” sends your answers and selected sex to the project maintainer through Formspree. Sending requires answers to all 567 items.</p>
+    <button class="my_button" type="button" onclick="score_rb(this.form);">Show my results</button>
+    <button class="my_button" type="submit" name="check" value="meow~~">Send results</button>
+  </form>
+
+  <div id="myCharts">
+    <canvas id="myChart1" aria-label="U.S. T scores for validity and clinical scales" role="img"></canvas>
+    <canvas id="myChart2" aria-label="U.S. T scores for content scales" role="img" hidden></canvas>
+  </div>
+</body>
+</html>

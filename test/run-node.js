@@ -469,6 +469,8 @@ test('页面只有一张基础解释表；完整大表仍明示美国常模来�
   ok(!txt.includes('按本近似公式换算为60分'), '仍显示技术对照表');
   ok(!txt.includes('以下解释按美国常模T分分档'), '仍显示过时的解释前缀');
   ok(txt.includes('T Score (美国常模)'), '原始大表没有标明T分来源');
+  eq(txt.split('《MMPI-2 中文简体字版使用手册》').length - 1, 1, '来源应在表上方注明一次');
+  ok(!txt.includes('分参考线'), '基础解释仍包含重复的标红说明');
   eq(walk(a.__body).filter(e => e.tagName === 'table').length, 3, '应只有原始大表、关键题表与近似中国基础表');
   a.charts.forEach(c => {
     ok(c.options.title.text.includes('中国常模近似 T 分'), '图标题未标近似中国 T 分');
@@ -495,8 +497,11 @@ test('Mf 男女只显示对应计分条目，原始表与近似中国表数值�
     const cnTable = findTable(a, '中国常模近似 T 分');
     const mfRows = table => table.children.filter(x => x.tagName === 'tr' && x.children.length && allText(x.children[0]).includes('Mf（'));
     eq(mfRows(cnTable).length, 1, `${sex}换算表只能有一个Mf`);
-    ok(allText(mfRows(cnTable)[0].children[0]).includes(`按${sex}计分） : ${cn}`), `${sex}换算Mf分数错`);
+    const name = gender ? 'Mf（女性男性化）' : 'Mf（男性女性化）';
+    eq(mfRows(cnTable)[0].children[0].textContent, `${name} : ${cn}`, `${sex}的Mf名称或分数错误`);
     ok(allText(rawRows[0]).includes(String(us)), `${sex}美国Mf原始表T分错`);
+    const interpretation = mfRows(cnTable)[0].children[1].textContent;
+    ok(interpretation.includes(gender ? '敏感、体贴' : '审美或艺术'), sex + '的解释档位错误');
   }
 });
 
@@ -523,52 +528,92 @@ function renderBasicAt(a, key, chineseT) {
   const table = findTable(a, '中国常模近似 T 分', true);
   return basicRow(table, key);
 }
-function withoutReferencePrefix(s) {
-  return s.replace(/^【近似换算值达到 60 分参考线，不等于诊断】/, '');
-}
 
-test('12个非Mf基础量表沿用作者原两阈值、三档与解释全文', () => {
-  const a = loadApp();
-  a.gender = 0;
-  a.CN_KEYS.forEach((key, i) => {
-    if (key === 'Mf') return;
-    const source = a.resultArray[i];
-    const [high, middle] = [source[1], source[2]];
-    for (const [t, selected] of [[middle - 1, 5], [middle, 4], [high - 1, 4], [high, 3]]) {
-      const row = renderBasicAt(a, key, t);
-      ok(row, `${key}=${t} 缺少结果行`);
-      ok(row.children[0].textContent.endsWith(`: ${t}`), `${key}=${t} 显示分数错误`);
-      eq(withoutReferencePrefix(row.children[1].textContent), source[selected], `${key}=${t} 原解释全文或档位被改动`);
-    }
-  });
+test('按独立记录的分档边界呈现13个量表，Mf按受测者性别选档', () => {
+  const cutoffByScale = {
+    L: [40, 46, 57, 59, 69, 79, Infinity],
+    F: [44, 55, 70, 90, Infinity],
+    K: [40, 46, 55, 70, Infinity],
+    Hs: [35, 44, 55, 59, 64, Infinity],
+    D: [45, 55, 59, 64, Infinity],
+    Hy: [45, 55, 59, 64, Infinity],
+    Pd: [45, 55, 59, 64, Infinity],
+    Pa: [35, 55, 59, 64, 79, Infinity],
+    Pt: [35, 44, 55, 59, 64, 79, Infinity],
+    Sc: [45, 59, 64, 69, 79, Infinity],
+    Ma: [35, 45, 59, 64, 74, Infinity],
+    Si: [49, 59, 64, 69, Infinity],
+  };
+  const mfCutoffs = [[39, 45, 55, 59, 64, 69, Infinity], [39, 59, 64, Infinity]];
+
+  for (const gender of [0, 1]) {
+    const a = loadApp();
+    a.gender = gender;
+    a.CN_KEYS.forEach((key, i) => {
+      const expectedCutoffs = key === 'Mf' ? mfCutoffs[gender] : cutoffByScale[key];
+      const bands = a.resultArray[i][key === 'Mf' ? 1 + gender : 1];
+      const name = key === 'Mf'
+        ? (gender ? 'Mf（女性男性化）' : 'Mf（男性女性化）')
+        : a.resultArray[i][0];
+      eq(bands.length, expectedCutoffs.length, `${name} 档数`);
+      let lower = 30;
+      for (const [j, upper] of expectedCutoffs.entries()) {
+        eq(bands[j][0], upper, `${name} 第${j + 1}档的上限`);
+        const explanation = bands[j][1];
+        ok(typeof explanation === 'string' && explanation.trim().length > 0, `${name} 缺少第${j + 1}档解释`);
+        for (const t of new Set([lower, Math.min(upper, 120)])) {
+          const row = renderBasicAt(a, key, t);
+          ok(row, `${name}=${t} 缺少结果行`);
+          eq(row.children[0].textContent, `${name} : ${t}`);
+          eq(row.children[1].textContent, explanation, `${name}=${t} 分档错误`);
+        }
+        lower = upper + 1;
+      }
+    });
+  }
 });
 
-test('随机PDF的 D 美国T=68 换算显示55，沿用原第三档解释全文', () => {
+test('Sc 的 62、65、70 分分别显示区间位置及手册对应描述', () => {
+  const a = loadApp();
+  a.gender = 0;
+  const explanation = t => renderBasicAt(a, 'Sc', t).children[1].textContent;
+  ok(explanation(62).includes('介于平均水平和手册为 Sc 单列的高分段之间'), 'Sc=62 应提示区间位置');
+  ok(explanation(65).includes('生活方式与众不同'), 'Sc=65 缺少原描述');
+  ok(explanation(70).includes('处处与众不同'), 'Sc=70 缺少原描述');
+});
+
+test('男性 Mf 原始分超出查表范围时，保留无分数说明', () => {
+  const a = renderOnce(0, '?');
+  const mf = basicRow(findTable(a, '中国常模近似 T 分'), 'Mf');
+  eq(mf.children[0].textContent, 'Mf（男性女性化） : 超出量表范围');
+  ok(mf.children[1].textContent.includes('原始分落在美国常模查表的范围之外'), 'Mf 超界缺少说明');
+  ok(!mf.children[1].textContent.includes('受测者可能'), '无法换算的 Mf 应避免使用分档解释');
+});
+
+test('随机 PDF 的 D 美国 T=68 换算显示 55，提示该分数接近平均水平', () => {
   const a = loadApp();
   a.gender = 0;
   const scores = [];
   scores[a.damn_for_gender(0)[4]] = 68;
   a.start_to_print_result(a.resultArray, scores);
-  const t = findTable(a, '中国常模近似 T 分');
-  const d = basicRow(t, 'D');
-  ok(d !== undefined, '缺少D量表行');
-  ok(d.children[0].textContent.endsWith(': 55'), 'D换算结果应显示55');
-  eq(withoutReferencePrefix(d.children[1].textContent), a.resultArray[4][5], 'D=55 应采用作者原第三档文字');
+  const d = basicRow(findTable(a, '中国常模近似 T 分'), 'D');
+  ok(d !== undefined, '缺少 D 量表行');
+  eq(d.children[0].textContent, 'D（抑郁） : 55');
+  ok(d.children[1].textContent.includes('常模平均水平附近'), 'D=55 应显示区间位置');
 });
 
-test('档位采用页面显示的取整值：Pa 79.6→80选原高档，D 59.6→60选原中档', () => {
+test('解释按显示的整数选档，红色仍按取整前的分数判定', () => {
   const a = loadApp();
   a.gender = 0;
-  const scores = [];
-  scores[a.damn_for_gender(0)[8]] = a.MMPI_CN.usTForCN('Pa', 0, 79.6);
-  scores[a.damn_for_gender(0)[4]] = a.MMPI_CN.usTForCN('D', 0, 59.6);
-  a.start_to_print_result(a.resultArray, scores);
-  const pa = basicRow(findTable(a, '中国常模近似 T 分'), 'Pa');
-  const d = basicRow(findTable(a, '中国常模近似 T 分'), 'D');
-  ok(pa.children[0].textContent.endsWith(': 80'), 'Pa应显示取整后的80');
-  eq(withoutReferencePrefix(pa.children[1].textContent), a.resultArray[8][3], 'Pa应按显示的80选作者原高档');
-  ok(d.children[0].textContent.endsWith(': 60'), 'D应显示取整后的60');
-  eq(withoutReferencePrefix(d.children[1].textContent), a.resultArray[4][4], 'D应按显示的60选作者原中档');
+  const pa = renderBasicAt(a, 'Pa', 79.6);
+  const d = renderBasicAt(a, 'D', 59.6);
+  eq(pa.children[0].textContent, 'Pa（偏执） : 80');
+  eq(pa.children[0].style.color, 'red');
+  ok(pa.children[1].textContent.startsWith('应先核对答卷效度。'), 'Pa=80 应显示 80 分当档说明');
+  eq(d.children[0].textContent, 'D（抑郁） : 60');
+  ok(!d.children[0].style.color, '取整前的 59.6 分应保留原来颜色');
+  ok(d.children[1].textContent.includes('谨小慎微'), 'D=60 应显示 60 分当档说明');
+  eq(renderBasicAt(a, 'D', 60).children[0].style.color, 'red', '实际达到 60 分应标红');
 });
 
 test('长卷绘制 2 张剖析图；短卷只绘 1 张并给出说明', () => {
@@ -670,6 +715,53 @@ test('固定种子随机作答：不显示检查框，仍显示一张基础解�
   ok(allText(cnTable).includes('基础解释'));
   ok(!allText(cnTable).includes('以下解释按美国常模T分分档'));
 });
+test('VRIN 和 TRIN 保留附录 B-1 的组合数、答题方向和权重', () => {
+  const a = loadApp();
+  const vrin = a.rin[0][1];
+  const trin = a.rin[1][1];
+  const audited = [
+    ['VRIN', vrin, 67, 49, [414, 485], [
+      [110, 'F', 374, 'T', 1],
+      [116, 'T', 430, 'F', 1],
+      [125, 'T', 195, 'T', 1],
+      [411, 'T', 485, 'F', 1],
+      [411, 'F', 485, 'T', 1]
+    ]],
+    ['TRIN', trin, 23, 20, [27, 63], [
+      [63, 'T', 127, 'T', 1],
+      [165, 'F', 565, 'F', -1],
+      [262, 'F', 275, 'F', -1]
+    ]]
+  ];
+  for (const [scale, rules, ruleCount, pairCount, retiredPair, expected] of audited) {
+    eq(rules.length, ruleCount, scale + ' 计分组合数');
+    const pairKeys = new Set(rules.map(([first, , second]) =>
+      Math.min(first, second) + '/' + Math.max(first, second)));
+    eq(pairKeys.size, pairCount, scale + ' 不同题对数');
+    ok(!pairKeys.has(retiredPair.join('/')), scale + ' 仍包含旧错号');
+    const ruleKeys = new Set(rules.map(rule => rule.join('/')));
+    eq(ruleKeys.size, ruleCount, scale + ' 存在重复组合');
+    for (const rule of expected) {
+      ok(ruleKeys.has(rule.join('/')), scale + ' 缺少已核对的组合 ' + rule.join('/'));
+    }
+  }
+});
+
+test('第 57 题仅在答否时列入 LW11 关键题明细', () => {
+  const a = loadApp();
+  for (const answer of ['T', 'F', '?']) {
+    a.ans = [undefined, ...Array(a.questions.length - 1).fill('F')];
+    a.ans[57] = answer;
+    a.score();
+    const table = findTable(a, 'Question Text', true);
+    const matches = walk(table).filter(row => row.tagName === 'tr'
+      && allText(row.children[0]).trim() === 'LW11'
+      && allText(row.children[2]).trim() === '57');
+    eq(matches.length, answer === 'F' ? 1 : 0, '第 57 题答 ' + answer);
+    if (matches.length) eq(allText(matches[0].children[3]).trim(), 'False');
+  }
+});
+
 test('未完成题对不得伪装成完整的VRIN/TRIN分数', () => {
   const a = loadApp();
   a.ans = [undefined, ...Array(537).fill('F'), ...Array(30).fill('?')];
@@ -715,17 +807,54 @@ test('拒绝无穷值和布尔值，不将四舍五入后的60误判为达到参
   eq(CN.correctT('D',0,us),60);
   eq(CN.isElevatedCN('D',0,us),false);
 });
-test('随机PDF的13个基础量表：从记录的原始分独立核对K校正、美国T和近似T', () => {
-  // 手工读取测试2.pdf第2、8、9页。没有把这当作逐题计分键的外部验证。
+test('D1 中第 223 题答否加分，第 233 题答是加分', () => {
+  const a = loadApp();
+  a.gender = 0;
+  a.longform = true;
+  for (const [q223, q233, expectedRaw] of [['F', 'F', 17], ['F', 'T', 18], ['T', 'F', 16], ['T', 'T', 17]]) {
+    a.ans = [undefined, ...Array(a.questions.length - 1).fill('F')];
+    a.ans[223] = q223;
+    a.ans[233] = q233;
+    a.score();
+    const detail = findTable(a, 'T Score (美国常模)', true);
+    const d1 = walk(detail).find(row => row.tagName === 'tr' && allText(row.children[0]).trim() === 'D1');
+    ok(d1, '技术表缺少 D1');
+    eq(Number(allText(d1.children[2])), expectedRaw, `第 223 题=${q223}，第 233 题=${q233} 时的 D1 原始分`);
+  }
+});
+
+test('复算随机 PDF 作答，核对基础量表及勘误后的效度指标', () => {
+  // 基础量表数值对照表见 docs/数据核验-2026-09-22.md。样本来自本项目的随机测试。
   const rows = {L:[11,83,68],F:[29,undefined,null],K:[21,62,63],Hs:[14,79,69],
     D:[27,68,55],Hy:[37,89,78],Pd:[29,84,81],Mf:[32,62,68],Pa:[16,72,62],
     Pt:[18,77,67],Sc:[37,105,85],Ma:[22,65,62],Si:[35,61,54]};
+  const answers = fs.readFileSync(path.join(__dirname, 'fixtures', '2026-09-random-answers.txt'), 'utf8').trim();
+  eq(answers.length, 567, '题数');
+  eq(Array.from(answers).filter(answer => answer === 'T').length, 201, '答是次数');
+  eq(Array.from(answers).filter(answer => answer === 'F').length, 366, '答否次数');
+  const a = loadApp();
+  a.ans = [undefined, ...answers];
+  a.score();
+  const detail = findTable(a, 'T Score (美国常模)').children.find(node => node.tagName === 'tbody');
+  const scaleCells = key => detail.children.find(row => allText(row.children[0]).trim() === key)
+    .children.map(cell => allText(cell).trim());
+  const basic = findTable(a, '中国常模近似 T 分');
   for (const [key,[raw,us,cn]] of Object.entries(rows)) {
     const table = S[CN.scaleIndex(key,0)][3];
     const correctedRaw = Math.floor(raw + (table[0] || 0) * 21 + 0.5);
+    const cells = scaleCells(key);
+    eq(Number(cells[2]), raw, key + ' 原始分');
+    if (table[0]) eq(Number(cells[3]), correctedRaw, key + ' K 校正');
+    eq(cells[4], us === undefined ? '过高或过低' : String(us), key + ' 技术表美国 T 分');
     eq(table[correctedRaw+1],us,key+' US');
     eq(CN.correctT(key,0,us),cn,key+' CN');
+    if (cn !== null) ok(basicRow(basic, key).children[0].textContent.endsWith(`: ${cn}`), key + ' 显示的近似 T 分');
   }
+  eq(scaleCells('VRIN')[2], '14', 'VRIN 原始分');
+  eq(scaleCells('VRIN')[4], '84', 'VRIN T 分');
+  // 这份旧卷的 262 和 275 两题均答否，按附录 B-1 减一分。
+  eq(scaleCells('TRIN')[2], '6', 'TRIN 原始分');
+  eq(scaleCells('TRIN')[4], '71F', 'TRIN T 分');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

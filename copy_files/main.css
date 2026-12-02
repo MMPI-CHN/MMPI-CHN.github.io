@@ -1620,3 +1620,12 @@
 		width:80vw
 	}
 }
+
+/* 2026-11 手机适配：模板在 980px 以下隐藏了 #header 段落里的所有换行，
+   首页"建议您查看以下页面：0、…1、…2、…"因此挤成一段。只给这一段恢复换行。
+   选择器要比模板那条（#header .content p br）更具体才能覆盖。 */
+@media screen and (max-width: 980px) {
+	#header .content p#fuck_the_iphone br {
+		display: inline;
+	}
+}

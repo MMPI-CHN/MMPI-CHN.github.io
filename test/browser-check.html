@@ -88,13 +88,13 @@ frame.onload = function () {
     w.clickRandomToTOrF('select_all');
     check(d.querySelectorAll('input[type=radio][name^=Q]:checked').length === 567, '随机填答无漏题');
     w.score_rb(d.forms.questions);
-    check(!text().includes('答卷检查：') && basicTable().textContent.includes('基础解释') && !text().includes('以下解释按美国常模T分分档'), '随机答卷无检查框，保留作者原三档基础解释');
+    check(!text().includes('答卷检查：') && basicTable().textContent.includes('基础解释') && !text().includes('以下解释按美国常模T分分档'), '随机答卷无检查框，显示基础解释');
     check(Object.keys(w.Chart.instances).length === 2, '长卷保留两张真实图表');
     checkChartValues(0);
     const mfRows = () => rawTable().querySelectorAll('tbody tr');
     check([...mfRows()].filter(r => r.cells[0].textContent.trim() === 'Mf').length === 1, '男性原始表只显示一条Mf');
     check([...mfRows()].find(r => r.cells[0].textContent.trim() === 'Mf').textContent.includes('Male'), '男性Mf使用男表');
-    check(basicTable().textContent.includes('Mf（按男性计分）'), '男性基础解释表使用男Mf');
+    check(basicTable().textContent.includes('Mf（男性女性化）'), '男性基础解释表使用男Mf');
     w.use_long_form(false);
     w.set_gender(1);
     w.clickAllToF('select_all');
@@ -105,7 +105,7 @@ frame.onload = function () {
     checkChartValues(1);
     check([...mfRows()].filter(r => r.cells[0].textContent.trim() === 'Mf').length === 1, '女性原始表只显示一条Mf');
     check([...mfRows()].find(r => r.cells[0].textContent.trim() === 'Mf').textContent.includes('Female'), '女性Mf使用女表');
-    check(basicTable().textContent.includes('Mf（按女性计分）'), '女性基础解释表使用女Mf');
+    check(basicTable().textContent.includes('Mf（女性男性化）'), '女性基础解释表使用女Mf');
     check(d.querySelectorAll('#score-results').length === 1, '重复提交只保留本次报告');
     d.querySelectorAll('input[type=radio][name^=Q]').forEach(el => { el.checked = false; });
     w.score_rb(d.forms.questions);

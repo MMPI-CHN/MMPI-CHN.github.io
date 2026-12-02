@@ -39,6 +39,49 @@
 			background-repeat: no-repeat;
 			z-index: 1;
 		}
+
+		#wrapper { justify-content: flex-start; }
+
+		#header nav.homepage-nav { margin-top: 2rem; }
+
+		#header nav.homepage-nav::before {
+			top: calc(-2rem - 1px);
+			height: calc(2rem + 1px);
+		}
+
+		#header nav.homepage-nav ul {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+
+		#header nav.homepage-nav a {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			height: auto;
+			min-width: 7rem;
+			min-height: 2.75rem;
+			line-height: 1.4;
+			letter-spacing: 0.125em;
+			padding: 0.45rem 0.8rem;
+		}
+
+		@media screen and (min-width: 737px) {
+			#wrapper { padding-top: clamp(2rem, 7.75vh, 3.75rem); }
+		}
+
+		@media screen and (min-width: 1681px) {
+			html { font-size: clamp(12pt, 2vh, 16pt); }
+		}
+
+		@media screen and (min-width: 981px) and (max-height: 700px) {
+			#header .content .inner { padding-block: 2rem; }
+		}
+
+		@media screen and (max-width: 480px) {
+			#header nav.homepage-nav ul { grid-template-columns: 1fr; }
+			#header nav.homepage-nav a { min-height: 3rem; }
+		}
 </style>
 	<style>hcfy-result.__hcfy__result__loaded__.__hcfy__result__both__{border: 1px dotted}</style></head>
 	<body class="">
@@ -48,12 +91,9 @@
 
 				<!-- Header -->
 					<header id="header">
-						<div class="logo">
-							<span class="icon fa-diamond"></span>
-						</div>
 						<div class="content">
 							<div class="inner">
-								<h1>MMPI中文测试</h1>
+								<h1>MMPI-2 中文测试</h1>
 								<!-- <p style="text-align:left;margin-top:5px;margin-bottom:5px;width:50vw"><b>明尼苏达多项人格问卷</b>（MMPI: Minnesota Multiphasic Personality Inventory）是目前世界上使用范围很广和使用频率很高的人格与临床心理学测验之一。其初始版本由美国明尼苏达大学的心理学家于1943年编制。1990年代，香港中文大学和中国科学院心理研究所对此进行了修订。时至今日，MMPI已经发展到包括800多种量表的一个量表体系，被翻译成超过115种语言，在60多个国家使用。MMPI主要用于精神疾病的辅助临床诊断，以及心理咨询及心理治疗。</p> -->
 								<p id="fuck_the_iphone"><b>明尼苏达多相人格问卷</b>（MMPI: Minnesota Multiphasic Personality Inventory）是目前世界上使用范围很广和使用频率很高的人格与临床心理学测验之一。其初始版本由美国明尼苏达大学的心理学家于1943年编制。1990年代，香港中文大学和中国科学院心理研究所对此进行了修订。时至今日，MMPI已经发展到包括800多种量表的一个量表体系，被翻译成超过115种语言，在60多个国家使用。MMPI主要用于精神疾病的辅助临床诊断，以及心理咨询及心理治疗。
 								
@@ -68,17 +108,18 @@
 
 							</div>
 						</div>
-						<nav>
+						<nav class="homepage-nav">
 							<ul>
 								
 								<!-- <li><a href="./MMPI-Introduction.html"><b>MMPI-2测试概述</b></a></li>		 -->
 								<!-- <li><a href="#download"><b>软件下载</b></a></li> -->
 								<!-- <li><a href="./MMPI-1-intro.html" target="_blank"><b>MMPI-1测试</b></a></li> -->
-								<li><a href="./MMPI-1-test.html"><b>MMPI-2测试</b></a></li>
+								<li><a href="./MMPI-1-test.html"><b>中英对照</b></a></li>
 								<!-- _blank 在某个js文件里面规定了点击此链接是否打开新标签页 -->
 										
 								<!-- <li><a href="./google87497ff281bdd4ca.html"><b>GitHub页面</b></a></li> -->
-								<li><a href="https://github.com/MMPI-CHN/MMPI-CHN.github.io"><b>GitHub页面</b></a></li>
+								<li><a href="https://github.com/MMPI-CHN/MMPI-CHN.github.io"><b>GitHub 页面</b></a></li>
+								<li><a id="homepage-english-link" href="./en-us/" lang="en"><b>English</b></a></li>
 
 								<!--<li><a href="#elements">Elements</a></li>-->
 							</ul>
@@ -96,6 +137,11 @@
 			<div id="bg"></div>
 
 		<!-- Scripts -->
+			<script>
+				if (window.location.protocol === 'file:') {
+					document.getElementById('homepage-english-link').href = './en-us/index.html';
+				}
+			</script>
 			<script src="./copy_files/jquery.min.js"></script>
 			<script src="./copy_files/skel.min.js"></script>
 			<script src="./copy_files/util.js"></script>
