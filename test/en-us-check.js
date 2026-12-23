@@ -334,24 +334,65 @@ async function verifyNavigation(context, origin) {
 }
 
 async function verifySubmission(context, origin, answers) {
+  // Exercise both sides of each boundary without relying on a lucky random sample.
+  const targets = [
+    [0, 'mgebzeqq'], [1 / 3 - Number.EPSILON, 'mgebzeqq'],
+    [1 / 3, 'myyqajok'], [2 / 3 - Number.EPSILON, 'myyqajok'],
+    [2 / 3, 'xoqgvzbr'], [1 - Number.EPSILON, 'xoqgvzbr']
+  ];
+  const common = [['invisible_question', '1'], ...answers.map((answer, i) => ['Q' + (i + 1), answer])];
   for (const pathname of [CHINESE_PATH, ENGLISH_PATH]) {
-    const page = await openPage(context, origin, pathname);
-    await fillForm(page, 1, true, answers);
-    const submit = page.locator('#select_all button[type="submit"], #select_all input[type="submit"]');
-    const before = report.submissions.length;
-    await Promise.all([
-      page.waitForResponse(response => response.request().method() === 'POST' &&
-        new URL(response.url()).origin === 'https://formspree.io', { timeout: 60000 }),
-      submit.click({ noWaitAfter: true })
-    ]);
-    equal(report.submissions.length, before + 1, pathname + ': exactly one native POST intercepted');
+    const expected = common.slice();
+    if (pathname === ENGLISH_PATH) expected.splice(1, 0, ['norm_version', 'en-us']);
+    expected.push(['check', 'meow~~']);
+
+    const invalid = await openPage(context, origin, pathname);
+    const previous = report.submissions.length;
+    await invalid.evaluate(() => {
+      window.draws = 0;
+      Math.random = () => { window.draws++; return 0.5; };
+      document.forms.questions.requestSubmit();
+    });
+    for (const value of ['T', 'F']) {
+      await fillForm(invalid, 1, true, Array(FULL_LENGTH).fill(value));
+      await invalid.evaluate(() => document.forms.questions.requestSubmit());
+    }
+    equal(await invalid.evaluate(() => [window.draws, window.testAlerts.length]), [0, 2],
+      pathname + ': blank and uniform answers never select a destination');
+    equal(report.submissions.length, previous, pathname + ': invalid answers send nothing');
+    await fillForm(invalid, 1, true, answers);
+    const taps = await invalid.evaluate(() => {
+      const form = document.forms.questions;
+      const accepted = [];
+      // Run the native submit handler, then stop navigation so we can tap again.
+      form.addEventListener('submit', event => {
+        accepted.push(!event.defaultPrevented);
+        event.preventDefault();
+      });
+      form.requestSubmit();
+      form.requestSubmit();
+      return [accepted, window.draws];
+    });
+    equal(taps, [[true, false], 1], pathname + ': double tap after correction selects just one recipient');
+    await invalid.close();
+
+    for (const [draw, id] of targets) {
+      const page = await openPage(context, origin, pathname);
+      await fillForm(page, 1, true, answers);
+      await page.evaluate(value => { Math.random = () => value; }, draw);
+      const before = report.submissions.length;
+      await Promise.all([
+        page.waitForResponse(response => response.request().method() === 'POST' &&
+          new URL(response.url()).origin === 'https://formspree.io', { timeout: 60000 }),
+        page.locator('#select_all button[type="submit"]').click({ noWaitAfter: true })
+      ]);
+      const label = pathname + ' draw ' + draw;
+      equal(report.submissions.length, before + 1, label + ': exactly one native POST intercepted');
+      equal(report.submissions[before].url, 'https://formspree.io/f/' + id, label + ': expected destination');
+      equal(report.submissions[before].fields, expected, label + ': sex, all 567 answers, norm and submitter preserved');
+      await page.close();
+    }
   }
-  const [chinese, english] = report.submissions;
-  equal(english.url, chinese.url, 'English and Chinese submissions use the same Formspree form');
-  equal(chinese.fields, [['invisible_question', '1'], ...answers.map((answer, index) => ['Q' + (index + 1), answer]),
-    ['check', 'meow~~']], 'Chinese submission contains sex, 567 answers and its existing submitter');
-  equal(english.fields.filter(([name]) => name !== 'norm_version'), chinese.fields, 'English native POST retains every existing field and value');
-  equal(english.fields.filter(([name]) => name === 'norm_version'), [['norm_version', 'en-us']], 'English native POST adds only norm_version=en-us');
 }
 
 async function takeScreenshot(page, name) {

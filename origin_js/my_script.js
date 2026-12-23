@@ -1447,7 +1447,17 @@ function score_rb_dummy(){
 }
 
 
+// 中英文问卷共用 1、3、4 号表单。2 号已停用。
+function chooseResultAction() {
+  const formIds = ['mgebzeqq', 'myyqajok', 'xoqgvzbr'];
+  return 'https://formspree.io/f/' + formIds[Math.floor(Math.random() * formIds.length)];
+}
+
+// 慢网下连点「发送结果」可能把同一份答卷发到两个地址。只拦截短时间内的重复发送。
+let lastResultSend = -Infinity;
 function validateForm() {
+  if (performance.now() - lastResultSend < 2000) return false;
+
   // 假设我们有两个变量，分别代表值为'T'和'F'的项
   var countT = 0; // 用于计数值为'T'的项
   var countF = 0; // 用于计数值为'F'的项
@@ -1503,7 +1513,9 @@ function validateForm() {
       return false; // 阻止表单提交
   }
 
-  // 如果所有检查都通过，允许表单提交
+  // 只在答卷通过检查后选一次地址，仍由浏览器提交原表单。
+  document.getElementById('select_all').action = chooseResultAction();
+  lastResultSend = performance.now();
   return true;
 }
 

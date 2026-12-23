@@ -3,7 +3,6 @@
  *
  * node test/language-check.js --playwright=C:\path\to\node_modules\playwright
  *   --browser=C:\path\to\chrome.exe --report-dir=C:\outside-the-checkout
- *   [--expected-action=https://formspree.io/f/mgebzeqq]
  *
  * Serves baseline files with `git show HEAD:<file>` and draft files from disk.
  * Every non-local browser request is intercepted. Formspree never receives data.
@@ -359,7 +358,8 @@ async function main() {
       sent.version = version; sent.mode = mode;
       if (version === 'draft') {
         equal(sent.payload, report.submissions[0].payload, mode + ': actual POST fields match baseline');
-        if (args['expected-action']) equal(sent.url, args['expected-action'], mode + ': rotated action target');
+        check(['mgebzeqq', 'myyqajok', 'xoqgvzbr'].some(id => sent.url === 'https://formspree.io/f/' + id),
+          mode + ': random destination is one of the three active forms');
       }
       check(sent.payload.length === 569 && sent.payload[0][0] === 'invisible_question' &&
         sent.payload[0][1] === '1' && sent.payload.at(-1)[0] === 'check', mode + ': 567 answers, sex and submitter only');
