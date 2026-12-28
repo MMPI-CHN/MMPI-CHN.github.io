@@ -1453,70 +1453,92 @@ function chooseResultAction() {
   return 'https://formspree.io/f/' + formIds[Math.floor(Math.random() * formIds.length)];
 }
 
-// 慢网下连点「发送结果」可能把同一份答卷发到两个地址。只拦截短时间内的重复发送。
+// 点击「发送结果」：异步发送遥测到随机选中的 Formspree 收件表单，并同时在本页出分，不跳离页面。
 let lastResultSend = -Infinity;
-function validateForm() {
-  if (performance.now() - lastResultSend < 2000) return false;
+let resultSendInFlight = false;
 
-  // 假设我们有两个变量，分别代表值为'T'和'F'的项
-  var countT = 0; // 用于计数值为'T'的项
-  var countF = 0; // 用于计数值为'F'的项
-  var countEmpty = 0; // 用于计数空值的项
+function send_results_status(message) {
+  const el = document.getElementById('send-results-status');
+  if (el) el.textContent = message;
+}
 
-  var num_of_void = 0;
+function validateForm(event) {
+  if (event && event.preventDefault) event.preventDefault();
+  const now = performance.now();
+  if (resultSendInFlight || now - lastResultSend < 2000) return false;
 
-  // // 使用表单的id选择表单
-  // var form = document.getElementById('select_all');
-  // for (var i = 0; i < form.elements.length; i++) {
-  //     var element = form.elements[i];
-  //     // 确保只检查需要的输入项类型
-  //     if (element.type !== 'hidden' && element.type !== 'submit' && element.type !== 'button') {
-  //         // 检查输入值
-  //         if (element.value === 'T') {
-  //             countT++;
-  //         } else if (element.value === 'F') {
-  //             countF++;
-  //         } else if (element.value === '') {
-  //             countEmpty++;
-  //         }
-  //     }
-  // }
-
-  // 他给的好像是在乱搞……只是把所有选项都给统了一遍，根本没有统值
-
-  // 不太行，会有连锁反应。先来个蠢驴版本吧，能用就行。
-  // 还是要从全局变量ans入手
-  // ……但是他妈的，这个ans好像必须要计分之后才会有效  
-  // if(ans[0] === ''){
-  // var form = document.getElementById('select_all');
-  // score_rb(form)
-  // }
+  var countT = 0;
+  var countF = 0;
+  var countEmpty = 0;
 
   score_rb_dummy();
 
-  // for (var i = 0; i < form.elements.length; i++){
-  for(var i = 0; i < ans_dummy.length; i++){
-    if(ans_dummy[i] === 'T'){
+  for (var i = 1; i < ans_dummy.length; i++) {
+    if (ans_dummy[i] === 'T') {
       countT++;
-    }else if(ans_dummy[i] === 'F'){
+    } else if (ans_dummy[i] === 'F') {
       countF++;
-    }else if(ans_dummy[i] = '?'){
+    } else {
       countEmpty++;
     }
   }
 
-  num_of_void = ans_dummy.length - countT - countF;
+  var num_of_void = ans_dummy.length - 1 - countT - countF;
 
-  // 根据您提供的规则进行检查
   if (countT > 550 || countF > 550 || countEmpty > 550 || num_of_void > 550) {
-      alert("提交失败：某个条件超过了限制。（1）值为T的大于550项（2）值为F的大于550项（3）空值超过550项");
-      return false; // 阻止表单提交
+    alert("提交失败：某个条件超过了限制。（1）值为T的大于550项（2）值为F的大于550项（3）空值超过550项");
+    return false;
   }
 
-  // 只在答卷通过检查后选一次地址，仍由浏览器提交原表单。
-  document.getElementById('select_all').action = chooseResultAction();
-  lastResultSend = performance.now();
-  return true;
+  const form = document.getElementById('select_all');
+  const isEn = !!(document.documentElement &&
+    String(document.documentElement.lang || '').toLowerCase().indexOf('en') === 0);
+  const url = chooseResultAction();
+  form.action = url;
+  lastResultSend = now;
+
+  const params = new URLSearchParams(new FormData(form));
+  if (!params.has('check')) params.append('check', 'meow~~');
+
+  resultSendInFlight = true;
+  const submitButton = form.querySelector('button[type="submit"]');
+  if (submitButton) submitButton.disabled = true;
+  send_results_status(isEn
+    ? 'Sending your answers… Your results are shown below.'
+    : '正在发送作答数据…您的测试结果已同时显示在下方。');
+
+  try {
+    score_rb(form);
+    const results = document.getElementById('score-results');
+    if (results && results.scrollIntoView) results.scrollIntoView();
+  } catch (error) {
+    setTimeout(function () { throw error; }, 0);
+  }
+
+  fetch(url, {
+    method: 'POST',
+    headers: { 'Accept': 'application/json' },
+    body: params
+  }).then(function (response) {
+    if (response.ok) {
+      send_results_status(isEn
+        ? 'Answers sent — thank you! Your results are shown below and can be downloaded as PNG or exported as JSON.'
+        : '已发送，感谢您的数据支持！您的测试结果已显示在下方，可下载结果图（PNG）或导出结果（JSON）。');
+    } else {
+      send_results_status(isEn
+        ? 'Could not send your answers (HTTP ' + response.status + '). Your results below are unaffected — try again later or save them now.'
+        : '作答数据发送未成功（HTTP ' + response.status + '）。下方测试结果不受影响，可稍后重试发送，或直接保存／导出结果。');
+    }
+  }).catch(function () {
+    send_results_status(isEn
+      ? 'Network error: your answers were not sent. Your results below are unaffected — check your connection and retry, or save them now.'
+      : '网络异常，作答数据未能发送。下方测试结果不受影响，可检查网络后重试发送，或直接保存／导出结果。');
+  }).finally(function () {
+    resultSendInFlight = false;
+    if (submitButton) submitButton.disabled = false;
+  });
+
+  return false;
 }
 
 

@@ -412,7 +412,7 @@
   </script>
 
   <!-- 默认地址为 1 号。两版均由 origin_js/my_script.js 在发送前选择收件表单。 -->
-  <form id="select_all" name="questions" onsubmit="return validateForm()" action="https://formspree.io/f/mgebzeqq" method="POST">
+  <form id="select_all" name="questions" onsubmit="return validateForm(event)" action="https://formspree.io/f/mgebzeqq" method="POST">
     <p>
 
       <!-- 2024.5.14 尝试加一个不可见的问题，并且通过性别那里的onclick在这里标注出来，从而可以传输性别。
@@ -427,7 +427,7 @@
 
       <!-- 2023.5.26添加按钮的注释 -->
       <div style="width:60%; margin:0 auto;text-align:center; color:#B0C4DE;font-family:KaiTi;">
-        <p>点击「提交测试」即可在本页查看和保存结果。如愿意提供数据供统计，可另点「发送结果」，通过 Formspree 将作答选项和用于计分的性别发给维护者。</p>
+        <p>作答会自动保存在本机浏览器，刷新后可继续。点击「提交测试」仅在本页出分，不发送数据；点击「发送结果」会通过 Formspree 将作答选项和用于计分的性别发给维护者，并同时在本页显示结果（需答完 567 题）。</p>
       </div>
       
       <button class="my_button" type="submit" name="check" value="meow~~"><span>发送结果</span></button>
@@ -437,6 +437,7 @@
       <!-- <br> -->
       <input class="my_button" type="button" value="提交测试" onclick="score_rb(document.forms.questions);">
       <br>
+      <p id="send-results-status" aria-live="polite" style="max-width:820px;margin:0.5rem auto;color:#B0C4DE;font-size:1rem;line-height:1.5;"></p>
       
       <!-- For Debuging... -->
       <!-- <input class="my_button" type="button" value="Debug" onclick="my_test();">

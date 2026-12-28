@@ -76,7 +76,7 @@ async function makeContext(browser, origin, options) {
     if (target.origin === origin && request.method() === 'GET') return route.continue();
     if (target.origin === 'https://formspree.io' && target.pathname.startsWith('/f/') && request.method() === 'POST') {
       report.submissions.push({ url: target.href, fields: Array.from(new URLSearchParams(request.postData() || '')) });
-      return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Intercepted locally</title>' });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
     }
     report.unexpectedRequests.push({ url: target.href, method: request.method() });
     return route.abort('blockedbyclient');
@@ -358,6 +358,8 @@ async function verifySubmission(context, origin, answers) {
     const expected = common.slice();
     if (pathname === ENGLISH_PATH) expected.splice(1, 0, ['norm_version', 'en-us']);
     expected.push(['check', 'meow~~']);
+    const pageUrl = origin + pathname;
+    const isEn = pathname === ENGLISH_PATH;
 
     const invalid = await openPage(context, origin, pathname);
     const previous = report.submissions.length;
@@ -373,20 +375,43 @@ async function verifySubmission(context, origin, answers) {
     equal(await invalid.evaluate(() => [window.draws, window.testAlerts.length]), [0, 2],
       pathname + ': blank and uniform answers never select a destination');
     equal(report.submissions.length, previous, pathname + ': invalid answers send nothing');
+    equal(await invalid.locator('#score-results').count(), 0, pathname + ': rejected sends render no report');
+
     await fillForm(invalid, 1, true, answers);
+    const doubleTapResponse = invalid.waitForResponse(response => response.request().method() === 'POST' &&
+      new URL(response.url()).origin === 'https://formspree.io');
     const taps = await invalid.evaluate(() => {
+      window.draws = 0;
+      Math.random = () => { window.draws++; return 0.4; };
       const form = document.forms.questions;
-      const accepted = [];
-      // Run the native submit handler, then stop navigation so we can tap again.
-      form.addEventListener('submit', event => {
-        accepted.push(!event.defaultPrevented);
-        event.preventDefault();
-      });
+      const prevented = [];
+      form.addEventListener('submit', event => { prevented.push(event.defaultPrevented); });
       form.requestSubmit();
       form.requestSubmit();
-      return [accepted, window.draws];
+      return { prevented, draws: window.draws, reports: document.querySelectorAll('#score-results').length };
     });
-    equal(taps, [[true, false], 1], pathname + ': double tap after correction selects just one recipient');
+    await doubleTapResponse;
+    equal(taps, { prevented: [true, true], draws: 1, reports: 1 },
+      pathname + ': double tap prevents navigation, scores once and picks one recipient');
+    await invalid.waitForTimeout(200);
+    equal(report.submissions.length, previous + 1, pathname + ': double tap sends exactly one POST');
+    equal(invalid.url(), pageUrl, pathname + ': send keeps the page on the questionnaire');
+    equal(report.submissions[previous].url, 'https://formspree.io/f/myyqajok', pathname + ': double-tap destination');
+    equal(report.submissions[previous].fields, expected, pathname + ': double-tap payload fields');
+
+    const sentSummary = await invalid.evaluate(() => {
+      const table = document.getElementById('us-basic-scores') ||
+        Array.from(document.querySelectorAll('#score-results table')).find(t => t.rows[0].textContent.includes('中国常模近似 T 分'));
+      return table.textContent;
+    });
+    await invalid.getByRole('button', { name: isEn ? 'Show my results' : '提交测试', exact: true }).click();
+    const localSummary = await invalid.evaluate(() => {
+      const table = document.getElementById('us-basic-scores') ||
+        Array.from(document.querySelectorAll('#score-results table')).find(t => t.rows[0].textContent.includes('中国常模近似 T 分'));
+      return table.textContent;
+    });
+    equal(localSummary, sentSummary, pathname + ': Send results renders the same scores as local scoring');
+    equal(report.submissions.length, previous + 1, pathname + ': local scoring button still sends nothing');
     await invalid.close();
 
     for (const [draw, id] of targets) {
@@ -397,14 +422,62 @@ async function verifySubmission(context, origin, answers) {
       await Promise.all([
         page.waitForResponse(response => response.request().method() === 'POST' &&
           new URL(response.url()).origin === 'https://formspree.io', { timeout: 60000 }),
-        page.locator('#select_all button[type="submit"]').click({ noWaitAfter: true })
+        page.locator('#select_all button[type="submit"]').click()
       ]);
       const label = pathname + ' draw ' + draw;
-      equal(report.submissions.length, before + 1, label + ': exactly one native POST intercepted');
+      equal(report.submissions.length, before + 1, label + ': exactly one AJAX POST intercepted');
       equal(report.submissions[before].url, 'https://formspree.io/f/' + id, label + ': expected destination');
       equal(report.submissions[before].fields, expected, label + ': sex, all 567 answers, norm and submitter preserved');
+      equal(page.url(), pageUrl, label + ': stays on the questionnaire page');
+      await page.waitForFunction(en => {
+        const el = document.getElementById('send-results-status');
+        return el && (en ? el.textContent.startsWith('Answers sent') : el.textContent.startsWith('已发送'));
+      }, isEn);
+      equal(await page.locator('#score-results').count(), 1, label + ': test results displayed alongside sending');
+      if (isEn) {
+        equal(await page.locator('#us-basic-scores tbody tr').count(), BASIC_SCALES.length, label + ': English basic scores rendered');
+      } else {
+        check(await page.locator('#score-results table').evaluateAll(tables =>
+          tables.some(t => t.rows[0] && t.rows[0].textContent.includes('中国常模近似 T 分'))),
+        label + ': Chinese basic interpretation rendered');
+      }
+      check(await page.locator('#select_all button[type="submit"]').isEnabled(), label + ': send button re-enabled after response');
       await page.close();
     }
+  }
+}
+
+async function verifyTelemetryFailure(context, origin, answers) {
+  for (const [pathname, mode] of [[CHINESE_PATH, 429], [ENGLISH_PATH, 'abort']]) {
+    const page = await openPage(context, origin, pathname);
+    const isEn = pathname === ENGLISH_PATH;
+    const pageUrl = origin + pathname;
+    let attempts = 0;
+    await page.route('https://formspree.io/f/**', async route => {
+      attempts++;
+      if (mode === 'abort') return route.abort('failed');
+      return route.fulfill({ status: mode, contentType: 'application/json', body: JSON.stringify({ errors: [{ message: 'limited' }] }) });
+    });
+    await fillForm(page, 0, true, answers);
+    await page.locator('#select_all button[type="submit"]').click();
+    await page.waitForFunction(en => {
+      const text = document.getElementById('send-results-status').textContent;
+      return en ? /Could not send|Network error/.test(text) : /发送未成功|未能发送/.test(text);
+    }, isEn);
+    equal(attempts, 1, pathname + ': failed telemetry attempted once');
+    equal(page.url(), pageUrl, pathname + ': failed telemetry does not navigate away');
+    equal(await page.locator('#score-results').count(), 1, pathname + ': results remain visible when telemetry fails');
+    check(await page.locator('#select_all button[type="submit"]').isEnabled(), pathname + ': send button re-enabled after failure');
+
+    await page.unroute('https://formspree.io/f/**');
+    await page.waitForTimeout(2100);
+    await page.locator('#select_all button[type="submit"]').click();
+    await page.waitForFunction(en => {
+      const text = document.getElementById('send-results-status').textContent;
+      return en ? text.startsWith('Answers sent') : text.startsWith('已发送');
+    }, isEn);
+    check(true, pathname + ': retry after failed telemetry succeeds');
+    await page.close();
   }
 }
 
@@ -787,7 +860,8 @@ async function main() {
   console.log('Desktop questionnaire and score matrix verified');
   equal(report.submissions, [], 'Scoring, importing saved answers and switching languages send no data');
   await verifySubmission(context, origin, mixed);
-  console.log('Native form payloads intercepted and compared');
+  await verifyTelemetryFailure(context, origin, mixed);
+  console.log('Telemetry AJAX payloads and failure handling verified');
   const mobile = await makeContext(browser, origin, { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
   const mobilePage = await openPage(mobile, origin, ENGLISH_PATH);
   check(await mobilePage.evaluate(() => document.documentElement.clientWidth === 320), 'Mobile layout uses the 320-pixel viewport');

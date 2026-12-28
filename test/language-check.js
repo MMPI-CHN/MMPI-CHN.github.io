@@ -99,6 +99,13 @@ async function openPage(context, base, version) {
     window.__testAlerts = [];
     window.alert = message => window.__testAlerts.push(String(message));
   });
+  await page.goto(base + '/' + version + '/google87497ff281bdd4ca.html');
+  await page.evaluate(() => {
+    try {
+      localStorage.removeItem('mmpi2-progress-v1:zh');
+      localStorage.removeItem('mmpi2-progress-v1:en-us');
+    } catch (e) { /* storage unavailable */ }
+  });
   await page.goto(base + '/' + version + '/MMPI-1-test.html');
   await page.waitForFunction(() => typeof Chart === 'function' &&
     document.querySelectorAll('#select_all input[type=radio]').length === 1134);
@@ -345,21 +352,26 @@ async function main() {
       document.getElementById('question-language').value), 'History back keeps selector and visible mode synchronized');
     console.log('RESTORATION PASS: pageshow, reload and history back');
 
-    // Native submit (including the clicked submit button) is intercepted, never sent.
+    // Submit button POST is intercepted and never reaches Formspree.
     for (const version of ['baseline', 'draft']) for (const mode of version === 'baseline' ? ['baseline'] : ['both', 'en', 'zh']) {
       const submitPage = await openPage(context, base, version);
       await fill(submitPage, { gender: 1, longform: true, answers: randomAnswers(20261022) });
       if (version === 'draft') await submitPage.locator('#question-language').selectOption(mode);
       const previousCount = report.submissions.length;
-      await submitPage.locator('button[type=submit]').click();
-      await submitPage.waitForURL('https://formspree.io/f/**');
-      check(report.submissions.length === previousCount + 1, version + '/' + mode + ': native POST intercepted');
+      const startUrl = submitPage.url();
+      await submitPage.locator('button[type=submit]').click({ noWaitAfter: true });
+      for (let i = 0; i < 100 && report.submissions.length === previousCount; i++) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      check(report.submissions.length === previousCount + 1, version + '/' + mode + ': POST intercepted');
       const sent = report.submissions[report.submissions.length - 1];
       sent.version = version; sent.mode = mode;
       if (version === 'draft') {
         equal(sent.payload, report.submissions[0].payload, mode + ': actual POST fields match baseline');
         check(['mgebzeqq', 'myyqajok', 'xoqgvzbr'].some(id => sent.url === 'https://formspree.io/f/' + id),
           mode + ': random destination is one of the three active forms');
+        equal(submitPage.url(), startUrl, mode + ': send results stays on the questionnaire page');
+        equal(await submitPage.locator('#score-results').count(), 1, mode + ': send results renders results on the page');
       }
       check(sent.payload.length === 569 && sent.payload[0][0] === 'invisible_question' &&
         sent.payload[0][1] === '1' && sent.payload.at(-1)[0] === 'check', mode + ': 567 answers, sex and submitter only');
