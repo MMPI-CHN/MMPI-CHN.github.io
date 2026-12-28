@@ -15,11 +15,32 @@
 两版都支持 **567 题长卷**和只作答前 **370 题**的短卷。结果包括原始分、K 校正分、
 T 分、基础解释、关键题和原始选项。长卷显示两张剖析图，短卷显示一张。两版均使用随仓库提供的 Chart.js 绘图。
 
-点「提交测试」或 **Show my results** 即可在本页查看结果，并下载含剖析图和基础量表 T 分的 PNG 图片。
-想日后重新计分，可以另存结果末尾的原始选项，下次在任一版本的页面顶部粘贴。
+作答过程中会**边选边自动保存**在本机浏览器（`localStorage`），刷新页面或关闭标签页后重开可继续作答。
+中英对照版与英文版的进度分开保存，不会互相覆盖，也不会因为自动保存而上传。题目上方的提示条会显示恢复了多少题，
+点「清除已保存进度」或 **Clear saved progress** 可确认后清空本机进度和当前选项。
 
-如果愿意提供数据供统计，可在答完 567 题后另点「发送结果」或 **Send results**，
-通过 Formspree 将作答选项和所选的计分性别发给维护者。
+点「提交测试」或 **Show my results** 只在本页计分并显示结果，不发送任何数据。出分后可以：
+
+- 下载含剖析图和基础量表 T 分的 **PNG 结果图**（「下载结果图（PNG）」/ **Download results (PNG)**）。
+- 导出 **JSON 结果文件**（「导出结果（JSON）」/ **Export results (JSON)**），文件名为 `MMPI-2-zh-YYYY-MM-DD.json` 或 `MMPI-2-en-YYYY-MM-DD.json`。
+- 另存结果末尾的原始选项，下次在任一版本的页面顶部粘贴重算；JSON 里的 `answerString` 也是同一格式。
+
+如果愿意提供数据供统计，可在答完 567 题后点「发送结果」或 **Send results**。
+它会在通过 Formspree 异步发送作答选项和计分性别的同时，**直接在本页显示测试结果**，不再跳转离开问卷页；
+即使网络发送失败，已显示的结果和导出功能也不受影响，可稍后重试发送。受原有表单必填校验限制，发送仍需答完 567 题。
+
+导出的 JSON 顶层包含以下字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `schemaVersion` / `instrument` / `exportedAt` | 格式版本（`1`）、量表名（`MMPI-2`）、导出时间（ISO 8601） |
+| `norms` / `language` | 常模口径（`cn-approx` 近似中国常模，`us` 美国常模）与结果语言（`zh` / `en`） |
+| `longForm` / `formItemCount` / `scoringSex` | 是否长卷（`true` 为 567 题，`false` 为 370 题）、本次计分题数、计分性别（`M` / `F`） |
+| `answered` / `omitted` / `responseSummary` | 已答数、未答数与 `T` / `F` / `unanswered` 计数 |
+| `answers` / `answerString` | 逐题 `T` / `F` / `?` 数组，以及可粘贴回两版重算的 `0,T,F,...` 字符串 |
+| `basicScales` | 13 个基础量表的代号、标签、页面显示的 T 分（`tScore`）、美国查表 T 分（`usTScore`）与解释文字；超范围分数为 `null` |
+| `profiles` | 剖析图标签与分数序列（与页面图表一致，短卷一张、长卷两张） |
+| `technicalScales` / `criticalItems` | 含 VRIN/TRIN 在内的技术量表行（原始分、K 校正分、美国 T 分、作答率及 `note` 不可用原因）与关键题明细 |
 
 ## 这不是什么
 
@@ -149,7 +170,7 @@ The Chinese MMPI-2. In J. N. Butcher (Ed.), *International Adaptations of the MM
 ## 开发与验证
 
 ```bash
-node test/run-node.js      # 计分与结果渲染回归
+node test/run-node.js      # 计分、结果渲染、结构化快照与 JSON 导出回归
 node test/accuracy.js      # 出版汇总数据与数值链路检查
 node test/paste.js         # 原始选项粘贴重算回归
 node test/snapshot.js 0 F  # 导出结果页快照：0男/1女，作答 T/F
@@ -160,7 +181,8 @@ node test/parity.js        # 对拍：同一批答卷比较改动前后的完整
 Chart.js、随机填答、长短卷和重复提交，不会发送答卷。任何计分层改动都应同时运行 Node 与
 浏览器检查；各项验证能证明什么、不能证明什么，见[数据核验](docs/数据核验-2026-09-22.md)。
 
-英文版、中英跳转和粘贴重算另有浏览器测试。运行时请填写本机的 Playwright 模块路径和浏览器路径。
+英文版、中英跳转、粘贴重算、自动保存刷新恢复、发送遥测同时出分（含失败与重试）以及 JSON 导出
+另有浏览器测试，所有非本机请求均在测试内拦截。运行时请填写本机的 Playwright 模块路径和浏览器路径。
 
 ```bash
 node test/en-us-check.js --playwright=/path/to/node_modules/playwright --browser=/path/to/chrome

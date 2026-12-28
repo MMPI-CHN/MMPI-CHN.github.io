@@ -194,6 +194,10 @@ function apply_saved_answers(language) {
     check_radio_group(questionForm.elements['Q' + q], value);
   }
 
+  if (typeof window !== 'undefined' && typeof window.save_test_progress === 'function') {
+    window.save_test_progress();
+  }
+
   score_rb(questionForm);
 
   var blanks = answers.filter(function (a) { return a === '?'; }).length;

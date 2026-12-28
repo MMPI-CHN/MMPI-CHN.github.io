@@ -10,6 +10,7 @@
   <script src="../origin_js/mmpi_cn_norms.js"></script>
   <script src="../origin_js/my_script.js"></script>
   <script src="../origin_js/paste_answers.js"></script>
+  <script src="../origin_js/progress_storage.js"></script>
   <script src="../copy_files/Chart-2.9.4.min.js"></script>
   <script src="../origin_js/result_export.js"></script>
   <script src="../origin_js/profile_layout.js"></script>
@@ -371,14 +372,15 @@
   </form>
 
   <!-- 默认地址为 1 号。两版均由 origin_js/my_script.js 在发送前选择收件表单。 -->
-  <form id="select_all" name="questions" onsubmit="return validateForm()" action="https://formspree.io/f/mgebzeqq" method="POST">
+  <form id="select_all" name="questions" onsubmit="return validateForm(event)" action="https://formspree.io/f/mgebzeqq" method="POST">
     <input type="hidden" name="invisible_question" id="invisible_question" value="0">
     <input type="hidden" name="norm_version" value="en-us">
     <script>my_doc_write_all_questions();</script>
 
-    <p class="answer-instruction">“Show my results” scores your answers on this page. “Send results” sends your answers and selected sex to the project maintainer through Formspree. Sending requires answers to all 567 items.</p>
+    <p class="answer-instruction">Your answers are saved automatically in this browser, so refreshing the page will not lose them. “Show my results” scores your answers on this page without sending anything. “Send results” sends your answers and selected sex to the project maintainer through Formspree and also shows your results here without leaving this page. Sending requires answers to all 567 items.</p>
     <button class="my_button" type="button" onclick="score_rb(this.form);">Show my results</button>
     <button class="my_button" type="submit" name="check" value="meow~~">Send results</button>
+    <p id="send-results-status" aria-live="polite" style="max-width:820px;margin:0.75rem auto;color:#B0C4DE;font-size:1rem;line-height:1.5;"></p>
   </form>
 
   <div id="myCharts">

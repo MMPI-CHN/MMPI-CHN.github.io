@@ -117,16 +117,121 @@ function draw_result_image(report, date) {
   return canvas;
 }
 
+function finite_or_null(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function score_value_or_null(value) {
+  const numeric = finite_or_null(value);
+  if (numeric !== null) return numeric;
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+function build_result_json(source, exportedAt) {
+  const allowed = ['T', 'F', '?'];
+  const answers = (source.answers || []).map(value => allowed.indexOf(value) >= 0 ? value : '?');
+  const countOf = value => answers.filter(item => item === value).length;
+  const tCount = countOf('T');
+  const fCount = countOf('F');
+  const omitted = countOf('?');
+  return {
+    schemaVersion: 1,
+    instrument: 'MMPI-2',
+    exportedAt: exportedAt || new Date().toISOString(),
+    norms: source.english ? 'us' : 'cn-approx',
+    language: source.english ? 'en' : 'zh',
+    longForm: !!source.longForm,
+    formItemCount: answers.length,
+    scoringSex: source.female ? 'F' : 'M',
+    answered: tCount + fCount,
+    omitted: omitted,
+    responseSummary: { T: tCount, F: fCount, unanswered: omitted },
+    answerString: (source.female ? '1' : '0') + answers.map(value => ',' + value).join(''),
+    answers: answers,
+    basicScales: (source.basicScales || []).map(item => ({
+      scale: item.scale,
+      label: item.label,
+      tScore: finite_or_null(item.tScore),
+      usTScore: finite_or_null(item.usTScore),
+      interpretation: typeof item.interpretation === 'string' ? item.interpretation : null
+    })),
+    profiles: (source.profiles || []).map(profile => ({
+      labels: profile.labels.slice(),
+      scores: profile.scores.map(finite_or_null)
+    })),
+    technicalScales: (source.technicalScales || []).map(item => ({
+      scale: item.scale,
+      name: item.name,
+      rawScore: finite_or_null(item.rawScore),
+      kScore: finite_or_null(item.kScore),
+      usTScore: score_value_or_null(item.usTScore),
+      percentAnswered: finite_or_null(item.percentAnswered),
+      note: item.note || null
+    })),
+    criticalItems: (source.criticalItems || []).map(item => ({
+      scale: item.scale,
+      name: item.name,
+      question: finite_or_null(item.question),
+      answer: item.answer,
+      questionText: typeof item.questionText === 'string' ? item.questionText : null
+    }))
+  };
+}
+
+function download_blob_file(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+}
+
 function append_result_download(target, options) {
   // Keep the displayed scores and scoring settings together if the form changes later.
   const report = {
-    ...options,
+    english: !!options.english,
+    longForm: !!options.longForm,
+    female: !!options.female,
+    omitted: options.omitted,
+    rows: options.rows.map(row => row.slice()),
     profiles: options.profiles.map(function (chart) {
       return {
         labels: chart.data.labels.slice(),
         scores: chart.data.datasets[0].data.map(score => Number.isFinite(score) ? score : null)
       };
     })
+  };
+  const jsonSource = {
+    english: report.english,
+    longForm: report.longForm,
+    female: report.female,
+    answers: (options.answers || []).slice(),
+    basicScales: (options.basicScales || options.rows.map(row => ({
+      scale: row[0], label: row[0], tScore: row[1], usTScore: null, interpretation: null
+    }))).map(item => ({
+      scale: item.scale,
+      label: item.label,
+      tScore: item.tScore,
+      usTScore: item.usTScore,
+      interpretation: item.interpretation
+    })),
+    technicalScales: (options.technicalScales || []).map(item => Object.assign({}, item)),
+    criticalItems: (options.criticalItems || []).map(item => Object.assign({}, item)),
+    profiles: report.profiles.map(profile => ({
+      labels: profile.labels.slice(),
+      scores: profile.scores.slice()
+    }))
   };
   const wrapper = document.createElement('div');
   wrapper.style.textAlign = 'center';
@@ -136,12 +241,34 @@ function append_result_download(target, options) {
   button.className = 'my_button';
   button.type = 'button';
   button.textContent = report.english ? 'Download results (PNG)' : '下载结果图（PNG）';
+  const jsonButton = document.createElement('button');
+  jsonButton.id = 'download-result-json';
+  jsonButton.className = 'my_button';
+  jsonButton.type = 'button';
+  jsonButton.textContent = report.english ? 'Export results (JSON)' : '导出结果（JSON）';
   const status = document.createElement('span');
   status.setAttribute('aria-live', 'polite');
   status.style.display = 'block';
   status.style.color = '#B0C4DE';
-  wrapper.append(button, status);
+  wrapper.append(button, jsonButton, status);
   target.appendChild(wrapper);
+
+  jsonButton.addEventListener('click', function () {
+    status.textContent = '';
+    try {
+      const now = new Date();
+      const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+        .map(part => String(part).padStart(2, '0')).join('-');
+      const payload = build_result_json(jsonSource, now.toISOString());
+      const blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], {
+        type: 'application/json;charset=utf-8'
+      });
+      download_blob_file(blob, `MMPI-2-${report.english ? 'en' : 'zh'}-${date}.json`);
+      status.textContent = report.english ? 'JSON file exported.' : '已导出 JSON 结果文件。';
+    } catch (error) {
+      status.textContent = report.english ? 'Could not export JSON. Please try again.' : '未能导出 JSON，请重试。';
+    }
+  });
 
   button.addEventListener('click', async function () {
     button.disabled = true;
