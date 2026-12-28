@@ -62,6 +62,13 @@ async function openPage(context, base) {
     if (/2026 年 9 月以前/.test(d.message())) { report.unexpectedLegacyPrompt = true; d.dismiss(); } else d.accept();
   });
   await page.addInitScript(() => { window.__alerts = []; window.alert = m => window.__alerts.push(String(m)); });
+  await page.goto(base + '/google87497ff281bdd4ca.html');
+  await page.evaluate(() => {
+    try {
+      localStorage.removeItem('mmpi2-progress-v1:zh');
+      localStorage.removeItem('mmpi2-progress-v1:en-us');
+    } catch (e) { /* storage unavailable */ }
+  });
   await page.goto(base + '/MMPI-1-test.html');
   await page.waitForFunction(() => typeof Chart === 'function' &&
     document.querySelectorAll('#select_all input[type=radio]').length === 1134);

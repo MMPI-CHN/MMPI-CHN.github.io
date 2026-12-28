@@ -84,13 +84,26 @@ async function makeContext(browser, origin, options) {
   return context;
 }
 
-async function openPage(context, origin, pathname) {
+async function clearSavedProgress(originPage) {
+  await originPage.evaluate(() => {
+    try {
+      localStorage.removeItem('mmpi2-progress-v1:zh');
+      localStorage.removeItem('mmpi2-progress-v1:en-us');
+    } catch (e) { /* storage unavailable */ }
+  });
+}
+
+async function openPage(context, origin, pathname, options = {}) {
   const page = await context.newPage();
   page.on('pageerror', error => report.pageErrors.push({ pathname, message: error.message }));
   await page.addInitScript(() => {
     window.testAlerts = [];
     window.alert = message => window.testAlerts.push(String(message));
   });
+  if (!options.preserveStorage) {
+    await page.goto(origin + '/google87497ff281bdd4ca.html');
+    await clearSavedProgress(page);
+  }
   await page.goto(origin + pathname);
   await page.waitForFunction(() => typeof Chart === 'function' &&
     document.querySelectorAll('#select_all input[type=radio]').length === 1134);
@@ -395,6 +408,153 @@ async function verifySubmission(context, origin, answers) {
   }
 }
 
+async function clickAnswer(page, question, value) {
+  const selector = value === 'T' ? `label:has(#Q${question}) .answer-option__surface`
+    : `label:has(#Not_Q${question}) .answer-option__surface`;
+  await page.locator(selector).click();
+}
+
+async function verifyAutoSaveProgress(browser, origin) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
+  context.setDefaultTimeout(30000);
+  await context.route('**/*', async route => {
+    const target = new URL(route.request().url());
+    if (target.origin === origin && route.request().method() === 'GET') return route.continue();
+    report.unexpectedRequests.push({ url: target.href, method: route.request().method() });
+    return route.abort('blockedbyclient');
+  });
+  try {
+    const zhUrl = origin + CHINESE_PATH;
+    const page = await context.newPage();
+    page.on('pageerror', error => report.pageErrors.push({ pathname: 'progress-zh', message: error.message }));
+    await page.addInitScript(() => { window.alert = () => {}; });
+    await page.goto(zhUrl);
+    await page.locator('.modal-close').click();
+    await clearSavedProgress(page);
+    await page.reload();
+    await page.locator('.modal-close').click();
+
+    check((await page.locator('#progress-storage-status-text').textContent()).includes('自动保存'),
+      'Chinese page explains automatic progress saving');
+    await page.locator('#config-form input[name=gender][value="F"]').click();
+    await clickAnswer(page, 1, 'T');
+    await clickAnswer(page, 2, 'F');
+    await clickAnswer(page, 371, 'T');
+    await page.locator('#config-form input[name=testform][value="S"]').click();
+    await clickAnswer(page, 3, 'T');
+    await page.locator('#question-language').selectOption('zh');
+
+    const savedZh = await page.evaluate(() => JSON.parse(localStorage.getItem('mmpi2-progress-v1:zh')));
+    equal([savedZh.gender, savedZh.longform, savedZh.language,
+      savedZh.answers['1'], savedZh.answers['2'], savedZh.answers['3'], savedZh.answers['371']],
+    ['F', false, 'zh', 'T', 'F', 'T', 'T'], 'Each selection is persisted to localStorage before reload');
+
+    await page.reload();
+    await page.locator('.modal-close').click();
+    const restoredZh = await page.evaluate(() => {
+      const form = document.getElementById('select_all');
+      const cfg = document.getElementById('config-form');
+      return {
+        gender: window.gender, longform: window.longform,
+        invisible: document.getElementById('invisible_question').value,
+        cfgGender: cfg.elements.gender.value, cfgForm: cfg.elements.testform.value,
+        q1: form.elements.Q1.value, q2: form.elements.Q2.value, q3: form.elements.Q3.value,
+        q4: form.elements.Q4.value, q371: form.elements.Q371.value,
+        longformHidden: getComputedStyle(document.getElementById('longformdiv')).display === 'none',
+        selector: document.getElementById('question-language').value,
+        bodyLang: document.body.getAttribute('data-question-language'),
+        note: document.getElementById('progress-storage-status-text').textContent
+      };
+    });
+    equal([restoredZh.gender, restoredZh.longform, restoredZh.invisible, restoredZh.cfgGender, restoredZh.cfgForm],
+      [1, false, '1', 'F', 'S'], 'Reload restores gender, form settings and telemetry hidden input');
+    equal([restoredZh.q1, restoredZh.q2, restoredZh.q3, restoredZh.q4, restoredZh.q371],
+      ['T', 'F', 'T', '', 'T'], 'Reload restores answered items and preserves hidden full-form answers');
+    equal([restoredZh.longformHidden, restoredZh.selector, restoredZh.bodyLang], [true, 'zh', 'zh'],
+      'Reload restores short-form visibility and display language');
+    check(restoredZh.note.includes('已恢复') && restoredZh.note.includes('4 题'), 'Restore banner reports restored item count');
+
+    const pasted = ['1'].concat(Array.from({ length: 370 }, (_, i) => i % 3 === 0 ? 'T' : 'F'));
+    await page.locator('details.saved-answers > summary').click();
+    await page.locator('#saved-answers-input').fill(pasted.join(','));
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('.saved-answers-button').click();
+    await page.reload();
+    await page.locator('.modal-close').click();
+    const afterPasteReload = await page.evaluate(() => {
+      const form = document.getElementById('select_all');
+      return {
+        gender: window.gender,
+        cfgGender: document.getElementById('config-form').elements.gender.value,
+        cfgForm: document.getElementById('config-form').elements.testform.value,
+        a1: form.elements.Q1.value, a2: form.elements.Q2.value,
+        count: document.querySelectorAll('input[type=radio][name^=Q]:checked').length
+      };
+    });
+    equal([afterPasteReload.gender, afterPasteReload.cfgGender, afterPasteReload.cfgForm,
+      afterPasteReload.a1, afterPasteReload.a2, afterPasteReload.count],
+    [1, 'F', 'S', 'T', 'F', 370], 'Pasted answers are auto-saved and restored on refresh');
+
+    page.once('dialog', dialog => dialog.dismiss());
+    await page.locator('#clear-saved-progress').click();
+    equal(await page.locator('input[type=radio][name^=Q]:checked').count(), 370, 'Cancelling clear keeps answers');
+    check(await page.evaluate(() => localStorage.getItem('mmpi2-progress-v1:zh') !== null), 'Cancelling clear keeps storage');
+
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#clear-saved-progress').click();
+    equal(await page.locator('input[type=radio][name^=Q]:checked').count(), 0, 'Clear button unchecks current answers');
+    equal(await page.evaluate(() => localStorage.getItem('mmpi2-progress-v1:zh')), null, 'Clear button removes saved progress');
+    check(await page.evaluate(() => {
+      const el = document.getElementById('score-results');
+      return el === null || el.textContent === '';
+    }), 'Clear button leaves no displayed results');
+    await page.reload();
+    await page.locator('.modal-close').click();
+    equal(await page.locator('input[type=radio][name^=Q]:checked').count(), 0, 'Cleared progress does not reappear after reload');
+    await page.close();
+
+    const enPage = await context.newPage();
+    enPage.on('pageerror', error => report.pageErrors.push({ pathname: 'progress-en', message: error.message }));
+    await enPage.goto(origin + ENGLISH_PATH);
+    equal(await enPage.evaluate(() => localStorage.getItem('mmpi2-progress-v1:en-us')), null,
+      'English questionnaire uses its own progress key');
+    check((await enPage.locator('#progress-storage-status-text').textContent()).includes('saved automatically'),
+      'English page explains automatic progress saving');
+    await clickAnswer(enPage, 1, 'F');
+    await clickAnswer(enPage, 2, 'T');
+    await enPage.locator('#config-form input[name=testform][value="S"]').click();
+    const savedEn = await enPage.evaluate(() => JSON.parse(localStorage.getItem('mmpi2-progress-v1:en-us')));
+    equal([savedEn.gender, savedEn.longform, savedEn.answers['1'], savedEn.answers['2']], ['M', false, 'F', 'T'],
+      'English page saves selections as they are made');
+    await enPage.reload();
+    const restoredEn = await enPage.evaluate(() => ({
+      gender: window.gender, longform: window.longform,
+      q1: document.getElementById('select_all').elements.Q1.value,
+      q2: document.getElementById('select_all').elements.Q2.value,
+      cfgForm: document.getElementById('config-form').elements.testform.value,
+      note: document.getElementById('progress-storage-status-text').textContent
+    }));
+    equal([restoredEn.gender, restoredEn.longform, restoredEn.q1, restoredEn.q2, restoredEn.cfgForm],
+      [0, false, 'F', 'T', 'S'], 'English page restores answers after refresh');
+    check(restoredEn.note.includes('Restored 2 saved answers'), 'English restore banner confirms count in English');
+
+    const zhAgain = await context.newPage();
+    await zhAgain.goto(zhUrl);
+    equal(await zhAgain.evaluate(() => localStorage.getItem('mmpi2-progress-v1:zh')), null,
+      'English saving does not write into Chinese progress');
+    await zhAgain.close();
+
+    await enPage.evaluate(() => {
+      Storage.prototype.setItem = function () { throw new DOMException('blocked', 'QuotaExceededError'); };
+    });
+    await clickAnswer(enPage, 3, 'T');
+    await enPage.getByRole('button', { name: 'Show my results', exact: true }).click();
+    check(await enPage.locator('#score-results').isVisible(), 'Scoring works even when localStorage writes throw');
+  } finally {
+    await context.close();
+  }
+}
+
 async function takeScreenshot(page, name) {
   await page.screenshot({ path: path.join(reportDir, name) });
   report.screenshots.push(name);
@@ -648,6 +808,8 @@ async function main() {
     'Native validation still requires the hidden full-form items before sending');
   await verifyMobileNotice(mobile, origin);
   await verifyLocalFileNavigation(browser);
+  await verifyAutoSaveProgress(browser, origin);
+  console.log('Auto-save progress and refresh recovery verified');
   equal(report.pageErrors, [], 'No browser JavaScript exceptions');
   equal(report.unexpectedRequests, [], 'No unexpected requests');
   report.status = 'PASS';

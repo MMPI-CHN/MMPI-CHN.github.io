@@ -116,6 +116,10 @@ frame.onload = function () {
     document.getElementById('result').textContent = 'FAIL\n' + checks.join('\n') + '\n' + error.stack;
   }
 };
+try {
+  localStorage.removeItem('mmpi2-progress-v1:zh');
+  localStorage.removeItem('mmpi2-progress-v1:en-us');
+} catch (e) {}
 frame.src = '../MMPI-1-test.html';
 </script>
 </html>

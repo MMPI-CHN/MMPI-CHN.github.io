@@ -16,6 +16,7 @@
   <script type="text/javascript" src="origin_js/my_script.js"></script>
   <!-- 2026-11 新增：粘贴原始选项直接重新出分（issue #14） -->
   <script type="text/javascript" src="origin_js/paste_answers.js"></script>
+  <script type="text/javascript" src="origin_js/progress_storage.js"></script>
 
   <script src="./copy_files/Chart-2.9.4.min.js"></script>
   <script src="origin_js/result_export.js"></script>
@@ -388,7 +389,7 @@
 
     function confirm_english_navigation() {
       return count_answered(document.getElementById('select_all')) === 0 ||
-        confirm('切换到美国常模版会离开本页，已答题目将清空。确定吗？');
+        confirm('切换到美国常模版会离开本页（当前作答已自动保存在本机，回到中文版可恢复）。确定前往吗？');
     }
 
     function on_language_select(selector) {
