@@ -201,6 +201,7 @@ function start_to_print_result(_resultArray, tscores, technicalTables) {
   }
   const rows = table.createTBody();
   const reportRows = [];
+  const basicScales = [];
   const indices = damn_for_gender(gender);
   CN_KEYS.forEach(function (key, index) {
     const scaleIndex = indices[index];
@@ -211,6 +212,13 @@ function start_to_print_result(_resultArray, tscores, technicalTables) {
     scaleName.scope = 'row';
     scaleName.textContent = key + ' — ' + (US_TECHNICAL_TEXT.get(name) || name);
     reportRows.push([scaleName.textContent, t]);
+    basicScales.push({
+      scale: key,
+      label: scaleName.textContent,
+      tScore: t === undefined ? null : t,
+      usTScore: t === undefined ? null : t,
+      interpretation: null
+    });
     row.appendChild(scaleName);
     const cell = row.insertCell();
     cell.textContent = t === undefined ? 'outside the table range' : t;
@@ -223,7 +231,11 @@ function start_to_print_result(_resultArray, tscores, technicalTables) {
       english: true,
       longForm: longform,
       female: gender === 1,
-      omitted: ans.filter(answer => answer === '?').length
+      omitted: ans.filter(answer => answer === '?').length,
+      answers: ans.slice(1),
+      basicScales: basicScales,
+      technicalScales: lastScoreDetails ? lastScoreDetails.scales : [],
+      criticalItems: lastScoreDetails ? lastScoreDetails.criticalItems : []
     });
   }
   result.appendChild(table);

@@ -34,6 +34,7 @@ function makeDom() {
       get textContent() { return this._text; },
       set textContent(v) { this._text = String(v); },
       appendChild(c) { this.children.push(c); return c; },
+      append(...nodes) { nodes.forEach(n => this.appendChild(n)); },
       insertBefore(c) { this.children.push(c); return c; },
       setAttribute(k, v) { this.attrs[k] = v; },
       getAttribute(k) { return this.attrs[k]; },
@@ -855,6 +856,89 @@ test('复算随机 PDF 作答，核对基础量表及勘误后的效度指标', 
   // 这份旧卷的 262 和 275 两题均答否，按附录 B-1 减一分。
   eq(scaleCells('TRIN')[2], '6', 'TRIN 原始分');
   eq(scaleCells('TRIN')[4], '71F', 'TRIN T 分');
+});
+
+function loadExportApp() {
+  const app = loadApp();
+  app.Chart = function (ctx, cfg) { app.charts.push(cfg); return { data: cfg.data, destroy() {} }; };
+  vm.runInContext(JS('paste_answers.js'), app);
+  vm.runInContext(JS('result_export.js'), app);
+  return app;
+}
+function eqJson(actual, expected, msg) {
+  const left = JSON.stringify(actual), right = JSON.stringify(expected);
+  if (left !== right) throw new Error((msg || '') + ` 期望 ${right}，实际 ${left}`);
+}
+
+test('score() 同步记录技术量表与关键题结构化快照', () => {
+  const a = loadExportApp();
+  const sheet = Array.from({ length: 567 }, (_, i) => (i % 2 === 0 ? 'T' : 'F'));
+  a.ans = [undefined, ...sheet];
+  a.score();
+  const detail = a.lastScoreDetails;
+  ok(detail && Array.isArray(detail.scales) && Array.isArray(detail.criticalItems), 'lastScoreDetails 未生成');
+  const codes = detail.scales.map(row => row.scale);
+  ok(codes.includes('VRIN') && codes.includes('TRIN') && codes.includes('L') && codes.includes('K'), '缺少效度或基础量表');
+  const trin = detail.scales.find(row => row.scale === 'TRIN');
+  ok(typeof trin.usTScore === 'number' || (typeof trin.usTScore === 'string' && /F|T$/.test(trin.usTScore)) || trin.usTScore === null,
+    'TRIN 方向后缀分数未保留：' + trin.usTScore);
+  const hs = detail.scales.find(row => row.scale === 'Hs');
+  ok(Number.isInteger(hs.rawScore) && hs.rawScore > 0, 'Hs 原始分应为正整数');
+  ok(Number.isFinite(hs.kScore) && Number.isFinite(hs.percentAnswered), 'K 校正分与作答率应为数值');
+  ok(detail.criticalItems.length > 0 && detail.criticalItems.every(item =>
+    typeof item.scale === 'string' && Number.isInteger(item.question) && (item.answer === 'True' || item.answer === 'False')),
+  '关键题快照字段异常');
+
+  a.longform = false;
+  a.ans = [undefined, ...sheet];
+  a.score();
+  const shortDetail = a.lastScoreDetails;
+  const omittedScale = shortDetail.scales.find(row => row.note === 'full-form-only');
+  ok(omittedScale && omittedScale.rawScore === null && omittedScale.usTScore === null, '短卷不适用量表应记录为 null 与原因');
+  ok(shortDetail.scales.filter(row => row.note !== 'full-form-only').every(row => row.percentAnswered === null || row.percentAnswered <= 100),
+    '短卷作答率不应超过 100%');
+});
+
+test('导出 JSON 结构完整、数值为有限数或 null、原始选项可回贴重算', () => {
+  const a = loadExportApp();
+  const sheet = Array.from({ length: 567 }, (_, i) => (i % 5 === 0 ? '?' : (i % 2 === 0 ? 'T' : 'F')));
+  a.ans = [undefined, ...sheet];
+  a.score();
+  const json = JSON.parse(JSON.stringify(a.build_result_json({
+    english: false, longForm: true, female: true,
+    answers: a.ans.slice(1),
+    basicScales: [{ scale: 'L', label: 'L（装好）', tScore: 55, usTScore: 60, interpretation: '解释' },
+      { scale: 'K', label: 'K', tScore: null, usTScore: undefined, interpretation: '超范围' }],
+    profiles: [{ labels: ['L', 'F'], scores: [55, NaN] }],
+    technicalScales: a.lastScoreDetails.scales,
+    criticalItems: a.lastScoreDetails.criticalItems
+  }, '2026-12-28T00:00:00.000Z')));
+
+  eq(json.schemaVersion, 1, 'schemaVersion');
+  eq(json.norms, 'cn-approx', '中文页常模标记');
+  eq(json.language, 'zh', '中文页语言标记');
+  eq(json.scoringSex, 'F', '计分性别');
+  eq(json.formItemCount, 567, '长卷题数');
+  eq(json.answered + json.omitted, 567, '已答加未答应等于题数');
+  eq(json.omitted, sheet.filter(x => x === '?').length, '未答数');
+  eq(json.profiles[0].scores[1], null, '非有限图点转为 null');
+  eq(json.basicScales[1].tScore, null, '缺失基础 T 分转为 null');
+  ok(json.basicScales.every(item => item.tScore === null || Number.isFinite(item.tScore)), '基础 T 分必须有限或为 null');
+
+  const parsed = a.parse_saved_answers(json.answerString);
+  ok(parsed.ok, 'answerString 无法通过 parse_saved_answers：' + parsed.error);
+  eq(parsed.gender, 1, '回贴性别');
+  eq(parsed.longform, true, '回贴卷长');
+  eqJson(parsed.answers, sheet, '回贴答案逐项一致');
+
+  const en = a.build_result_json({
+    english: true, longForm: false, female: false,
+    answers: sheet.slice(0, 370), basicScales: [], profiles: []
+  }, '2026-12-28T00:00:00.000Z');
+  eq(en.norms, 'us', '英文页常模标记');
+  eq(en.formItemCount, 370, '短卷题数');
+  const parsedShort = a.parse_saved_answers(en.answerString);
+  ok(parsedShort.ok && parsedShort.longform === false, '英文短卷 answerString 回贴');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

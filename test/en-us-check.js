@@ -36,7 +36,7 @@ if (!relativeReport || (!relativeReport.startsWith('..' + path.sep) && relativeR
 }
 const { chromium } = require(playwrightPath);
 fs.mkdirSync(reportDir, { recursive: true });
-const report = { started: new Date().toISOString(), checks: [], cases: [], submissions: [], unexpectedRequests: [], pageErrors: [], screenshots: [], downloads: [] };
+const report = { started: new Date().toISOString(), checks: [], cases: [], submissions: [], unexpectedRequests: [], pageErrors: [], screenshots: [], downloads: [], jsonDownloads: [] };
 
 function check(condition, message) {
   assert.ok(condition, message);
@@ -184,6 +184,69 @@ async function verifyResultImage(page, fileName, settings) {
   const height = png.readUInt32BE(20);
   check(width >= 1600 && height >= 1000, fileName + ': report uses a high-resolution layout');
   report.downloads.push({ fileName, width, height, size: png.length });
+}
+
+async function verifyResultJson(page, fileName, settings) {
+  const expected = await page.evaluate(settings => {
+    const english = settings.english;
+    const table = document.querySelector(english ? '#us-basic-scores' : '#score-results table');
+    const rows = Array.from(table.rows).slice(1).map(row => {
+      const [label, value] = english ? [row.cells[0].textContent, row.cells[1].textContent]
+        : row.cells[0].textContent.split(' : ');
+      const score = Number(value);
+      return [label, Number.isFinite(score) ? score : null];
+    });
+    const profiles = profileCharts.map(chart => ({
+      labels: Array.from(chart.data.labels),
+      scores: Array.from(chart.data.datasets[0].data, score => Number.isFinite(score) ? score : null)
+    }));
+    // Mutate live form controls after scoring: the export must use the scored snapshot.
+    const config = document.forms.config;
+    config.querySelector(settings.english ? 'input[name=gender][value=F]' : 'input[name=gender][value=M]').click();
+    config.querySelector(settings.longForm ? 'input[name=testform][value=S]' : 'input[name=testform][value=L]').click();
+    return { rows, profiles, answers: Array.from(ans).slice(1) };
+  }, settings);
+
+  const button = page.getByRole('button', { name: settings.english ? 'Export results (JSON)' : '导出结果（JSON）', exact: true });
+  equal(await button.count(), 1, fileName + ': exactly one JSON export button');
+  const submitted = report.submissions.length;
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), button.click()]);
+  equal(report.submissions.length, submitted, fileName + ': exporting JSON does not send the answers');
+  check(/^MMPI-2-(en|zh)-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()), fileName + ': JSON download name');
+  const file = path.join(reportDir, fileName);
+  await download.saveAs(file);
+  const rawText = fs.readFileSync(file, 'utf8');
+  const data = JSON.parse(rawText);
+
+  equal(data.schemaVersion, 1, fileName + ': JSON schema version');
+  equal(data.instrument, 'MMPI-2', fileName + ': JSON instrument name');
+  check(Number.isFinite(Date.parse(data.exportedAt)), fileName + ': ISO export timestamp');
+  equal(data.norms, settings.english ? 'us' : 'cn-approx', fileName + ': norms marker');
+  equal(data.language, settings.english ? 'en' : 'zh', fileName + ': language marker');
+  equal([data.longForm, data.formItemCount, data.scoringSex],
+    [settings.longForm, settings.longForm ? FULL_LENGTH : SHORT_LENGTH, settings.female ? 'F' : 'M'],
+    fileName + ': form length and scoring sex come from scoring time');
+  equal([data.omitted, data.answered + data.omitted, data.responseSummary.T + data.responseSummary.F + data.responseSummary.unanswered],
+    [settings.omitted, data.formItemCount, data.formItemCount], fileName + ': omission and response counts');
+  equal(data.answers, expected.answers, fileName + ': full raw answer array');
+  equal(data.answerString, [settings.female ? '1' : '0'].concat(expected.answers).join(','), fileName + ': pasteable answer string');
+
+  equal(data.basicScales.length, BASIC_SCALES.length, fileName + ': 13 structured basic scale entries');
+  equal(data.basicScales.map(entry => entry.scale), BASIC_SCALES, fileName + ': basic scale keys in display order');
+  equal(data.basicScales.map(entry => entry.tScore), expected.rows.map(row => row[1]),
+    fileName + ': basic T scores match the displayed table');
+  equal(data.profiles, expected.profiles, fileName + ': profile labels and scores match the charts');
+  check(Array.isArray(data.technicalScales) && data.technicalScales.length > BASIC_SCALES.length &&
+    data.technicalScales.some(entry => entry.scale === 'VRIN') &&
+    data.technicalScales.every(entry => Number.isFinite(entry.rawScore) || entry.rawScore === null),
+  fileName + ': technical scale table exported with numeric/null scores');
+  check(Array.isArray(data.criticalItems), fileName + ': critical items array exported');
+
+  const roundTrip = await page.evaluate(text => parse_saved_answers(text), data.answerString);
+  equal([roundTrip.ok, roundTrip.gender, roundTrip.longform, roundTrip.answers],
+    [true, settings.female ? 1 : 0, settings.longForm, expected.answers],
+    fileName + ': answerString round-trips through the saved-answer parser');
+  report.jsonDownloads.push({ fileName, bytes: Buffer.byteLength(rawText), basicScales: data.basicScales.length });
 }
 
 async function inspectResults(page, sex) {
@@ -441,6 +504,7 @@ async function verifySubmission(context, origin, answers) {
           tables.some(t => t.rows[0] && t.rows[0].textContent.includes('中国常模近似 T 分'))),
         label + ': Chinese basic interpretation rendered');
       }
+      check(await page.locator('#download-result-json').count() === 1, label + ': JSON export offered with results');
       check(await page.locator('#select_all button[type="submit"]').isEnabled(), label + ': send button re-enabled after response');
       await page.close();
     }
@@ -467,6 +531,7 @@ async function verifyTelemetryFailure(context, origin, answers) {
     equal(attempts, 1, pathname + ': failed telemetry attempted once');
     equal(page.url(), pageUrl, pathname + ': failed telemetry does not navigate away');
     equal(await page.locator('#score-results').count(), 1, pathname + ': results remain visible when telemetry fails');
+    check(await page.locator('#download-result-json').count() === 1, pathname + ': JSON export available after failed send');
     check(await page.locator('#select_all button[type="submit"]').isEnabled(), pathname + ': send button re-enabled after failure');
 
     await page.unroute('https://formspree.io/f/**');
@@ -809,6 +874,7 @@ async function verifyLocalFileNavigation(browser) {
   await scoreSavedAnswers(page, raw);
   equal(await page.locator('#us-raw-answers').textContent(), raw, 'The English HTML file imports saved answers when opened directly');
   await verifyResultImage(page, 'result-download-en-local.png', { english: true, longForm: true, female: true, omitted: 0 });
+  await verifyResultJson(page, 'result-download-en-local.json', { english: true, longForm: true, female: true, omitted: 0 });
 }
 
 async function main() {
@@ -857,11 +923,13 @@ async function main() {
   await fillForm(chinese, 1, true, mixed);
   await chinese.getByRole('button', { name: '提交测试', exact: true }).click();
   await verifyResultImage(chinese, 'result-download-zh-full.png', { english: false, longForm: true, female: true, omitted: 0 });
+  await verifyResultJson(chinese, 'result-download-zh-full.json', { english: false, longForm: true, female: true, omitted: 0 });
   console.log('Desktop questionnaire and score matrix verified');
   equal(report.submissions, [], 'Scoring, importing saved answers and switching languages send no data');
   await verifySubmission(context, origin, mixed);
   await verifyTelemetryFailure(context, origin, mixed);
-  console.log('Telemetry AJAX payloads and failure handling verified');
+  await verifyAutoSaveProgress(browser, origin);
+  console.log('Telemetry AJAX payloads, failure handling and auto-save progress verified');
   const mobile = await makeContext(browser, origin, { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
   const mobilePage = await openPage(mobile, origin, ENGLISH_PATH);
   check(await mobilePage.evaluate(() => document.documentElement.clientWidth === 320), 'Mobile layout uses the 320-pixel viewport');
@@ -877,17 +945,17 @@ async function main() {
   await verifyMobileSavedAnswers(mobile, origin, mobileResult);
   await verifyResultImage(mobilePage, 'result-download-en-short.png', { english: true, longForm: false, female: false,
     omitted: missing.slice(0, SHORT_LENGTH).filter(answer => answer === '?').length });
+  await verifyResultJson(mobilePage, 'result-download-en-short.json', { english: true, longForm: false, female: false,
+    omitted: missing.slice(0, SHORT_LENGTH).filter(answer => answer === '?').length });
   await fillForm(mobilePage, 0, false, mixed.slice(0, SHORT_LENGTH));
   check(await mobilePage.locator('#select_all').evaluate(form => !form.checkValidity()),
     'Native validation still requires the hidden full-form items before sending');
   await verifyMobileNotice(mobile, origin);
   await verifyLocalFileNavigation(browser);
-  await verifyAutoSaveProgress(browser, origin);
-  console.log('Auto-save progress and refresh recovery verified');
   equal(report.pageErrors, [], 'No browser JavaScript exceptions');
   equal(report.unexpectedRequests, [], 'No unexpected requests');
   report.status = 'PASS';
-  console.log(`PASS ${report.checks.length} checks, ${report.cases.length} score cases, ${report.downloads.length} PNG downloads, ${report.submissions.length} intercepted native POSTs`);
+  console.log(`PASS ${report.checks.length} checks, ${report.cases.length} score cases, ${report.downloads.length} PNG downloads, ${report.jsonDownloads.length} JSON downloads, ${report.submissions.length} intercepted POSTs`);
 }
 
 main().catch(error => {

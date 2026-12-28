@@ -66,6 +66,7 @@ function append_text(txt) {
   var resultContainer = null;
   var profileCharts = [];
   var technicalTableTarget = null;
+  var lastScoreDetails = null;
   function resultTarget() { return resultContainer || document.body; }
   function resetResults() {
     profileCharts.forEach(function (chart) { chart.destroy(); });
@@ -112,6 +113,8 @@ function append_text(txt) {
     let scale_table = make_table("Scale", "Scale Description", "Raw Score", "K Score", "T Score (美国常模)", "% Answered");
     let ci_table = make_table("Scale", "Scale Description", "Question", "Answer", "Question Text");
     technicalTableTarget = null;
+    let technicalScaleRows = [];
+    let criticalItemRows = [];
 
     let tscoreArray = [];
   
@@ -158,9 +161,16 @@ function append_text(txt) {
       // append_tr(scale_table, rin[i][0][0], rin[i][0][1], rawscore, " ", rin[i][2 + gender][rawscore], " ");
       // 20240823 同样的，值为undefined的时候，显示别的东西。注意TRIN与VRIN与其他的表项是分开处理的。话说这两项是什么意思来着？
       var complete = rinComplete(rin[i], answerLimit);
+      var rinT = complete ? rin[i][2 + gender][rawscore] : undefined;
       append_tr(scale_table, rin[i][0][0], rin[i][0][1],
         complete ? rawscore : '未完整作答', " ",
-        complete ? (rin[i][2 + gender][rawscore] === undefined ? "过高或过低" : rin[i][2 + gender][rawscore]) : '不可计算', " ");
+        complete ? (rinT === undefined ? "过高或过低" : rinT) : '不可计算', " ");
+      technicalScaleRows.push({
+        scale: rin[i][0][0], name: rin[i][0][1],
+        rawScore: complete ? rawscore : null, kScore: null,
+        usTScore: rinT === undefined ? null : rinT, percentAnswered: null,
+        note: !complete ? 'incomplete' : (rinT === undefined ? 'out-of-range' : null)
+      });
     }
   
     // Score the scales and critical items
@@ -175,8 +185,13 @@ function append_text(txt) {
       // 短卷不能给依赖后197题的量表产生部分原始分/T分。
       if (!longform && scales[i][1].concat(scales[i][2]).some(function (item) { return item > 370; })) {
         tscoreArray[i] = undefined;
-        if (tscale !== undefined && tscale.length)
+        if (tscale !== undefined && tscale.length) {
           append_tr(scale_table, scales[i][0][1], scales[i][0][2], '短卷不适用', ' ', '不可计算', ' ');
+          technicalScaleRows.push({
+            scale: scales[i][0][1], name: scales[i][0][2],
+            rawScore: null, kScore: null, usTScore: null, percentAnswered: null, note: 'full-form-only'
+          });
+        }
         continue;
       }
       // Mf的另一性别条目没有T表，不能误报成受测者分数过高/过低。
@@ -199,6 +214,9 @@ function append_text(txt) {
             // If this is a critcal item, add it to the critical items table
             if (tscale === undefined) {
               append_tr(ci_table, scales[i][0][1], scales[i][0][2], q, "True", questions[q]);
+              criticalItemRows.push({
+                scale: scales[i][0][1], name: scales[i][0][2], question: q, answer: 'True', questionText: questions[q]
+              });
             }
             break;
           case "F":
@@ -216,6 +234,9 @@ function append_text(txt) {
             ++rawscore;
             if (tscale === undefined) {
               append_tr(ci_table, scales[i][0][1], scales[i][0][2], q, "False", questions[q]);
+              criticalItemRows.push({
+                scale: scales[i][0][1], name: scales[i][0][2], question: q, answer: 'False', questionText: questions[q]
+              });
             }
             break;
           case "T":
@@ -252,6 +273,13 @@ function append_text(txt) {
         // append_tr(scale_table, scales[i][0][1], scales[i][0][2], rawscore, kscore === undefined ? " " : kscore, tscore, percent.toPrecision(3));
         // 20240823 尝试在tscore为undefined时，显示别的东西？
         append_tr(scale_table, scales[i][0][1], scales[i][0][2], rawscore, kscore === undefined ? " " : kscore, tscore === undefined ? "过高或过低" : tscore, percent.toPrecision(3));
+        technicalScaleRows.push({
+          scale: scales[i][0][1], name: scales[i][0][2],
+          rawScore: rawscore, kScore: kscore === undefined ? null : kscore,
+          usTScore: tscore === undefined ? null : tscore,
+          percentAnswered: Number(percent.toPrecision(3)),
+          note: tscore === undefined ? 'out-of-range' : null
+        });
 
   
         // Update profile elevation for the 8 scales
@@ -354,6 +382,8 @@ function append_text(txt) {
         }
     }
 
+
+    lastScoreDetails = { scales: technicalScaleRows, criticalItems: criticalItemRows };
 
     // 根据性别，打出效度量表、临床量表及内容量表的剖析图。可能还会添加特殊项目量表。
     start_to_creat_profile(tscoreArray);
@@ -1196,6 +1226,7 @@ function start_to_print_result(resultArray, tscoreArray, technicalTables){
 
   // 创建数据行和单元格
   const reportRows = [];
+  const basicScales = [];
   for (let i = 0; i < CN_KEYS.length; i++) {
     // 2026-09 重写：原逻辑为"当 T 分 >= 一级阈值时减 8，否则不动"。
     // 该做法有三个问题：(a) 全局常数 -8 在各量表上误差达 ±12 分，且 K / Mf(男) / Ma(女)
@@ -1245,6 +1276,11 @@ function start_to_print_result(resultArray, tscoreArray, technicalTables){
         c2.textContent = "本量表尚无已出版的中国常模统计量，故不做换算。";
       }
       row.appendChild(c2);
+      basicScales.push({
+        scale: __key, label: displayLabel, tScore: null,
+        usTScore: (typeof __tUS === 'number' && isFinite(__tUS)) ? __tUS : null,
+        interpretation: c2.textContent
+      });
       continue;
     }
 
@@ -1261,6 +1297,11 @@ function start_to_print_result(resultArray, tscoreArray, technicalTables){
     const scoreBands = gender && femaleBands ? femaleBands : bands;
     cell2.textContent = scoreBands.find(([upper]) => __tCN <= upper)[1];
     row.appendChild(cell2);
+    basicScales.push({
+      scale: __key, label: displayLabel, tScore: __tCN,
+      usTScore: (typeof __tUS === 'number' && isFinite(__tUS)) ? __tUS : null,
+      interpretation: cell2.textContent
+    });
   }
 
 
@@ -1344,7 +1385,11 @@ function start_to_print_result(resultArray, tscoreArray, technicalTables){
       english: false,
       longForm: longform,
       female: gender === 1,
-      omitted: ans.filter(answer => answer === '?').length
+      omitted: ans.filter(answer => answer === '?').length,
+      answers: ans.slice(1),
+      basicScales: basicScales,
+      technicalScales: lastScoreDetails ? lastScoreDetails.scales : [],
+      criticalItems: lastScoreDetails ? lastScoreDetails.criticalItems : []
     });
   }
   resultTarget().appendChild(table2);
@@ -1373,15 +1418,15 @@ function showModal() {
         <h1>重要提示</h1>
         <div class="modal-notice-full">
           <p>请勿空题！该量表在设计时允许空题，漏答的题数和位置会影响部分量表的计分和结果的可信度。另外，若能理解英文题干（并转化至中文语境），最好不要看中文。MMPI-2 的 567 题版本通常需要至少 40 分钟完成。</p>
-          <p>答题和计分都在您的浏览器内完成。点击<b>提交测试</b>查看结果时，作答选项留在本页。做完长卷后，如果您愿意将作答提供给我们进行统计，可以另点<b>发送结果</b>，通过 Formspree 把作答选项和用于计分的性别发给维护者。为了避免测试白做，请一定要<b>先点击提交测试</b>按钮并查看、保存好您的结果，再决定是否发送。</p>
+          <p>答题、进度保存和计分都在您的浏览器内完成，作答会<b>自动保存在本机浏览器</b>，刷新页面也不会丢失。点击<b>提交测试</b>只在本页查看结果，不发送数据。若愿将作答提供给我们统计，可点<b>发送结果</b>：作答选项和用于计分的性别会通过 Formspree 发给维护者，同时测试结果也会显示在本页，不会跳离页面。</p>
           <p>请认真对待该测验。明尼苏达多相人格测验（MMPI）是一个有理论基础和多年实践的专业量表系列，可以帮助您更好地认识自己。本页使用其中的第二版 MMPI-2。需要注意的是，该量表常用于临床评估，主要着眼于您“<b>也许</b>存在的问题”以及“<b>也许</b>拥有的人格特质”。请结合各个量表理解结果，慎用“某种人格”给自己定性。</p>
           <p>该量表的结果（真的真的）仅供参考。本网站根据您的选择计算分数，中文版按近似中国常模换算 T 分，给出的解释也十分贫瘠且有限。现实中，对该量表做出解释高度依赖于被试的态度、职业，以及一些特殊情景（如近期事件）等。若您希望获得更详细的解答，可以保存我们给出的量表的剖析图，并在日后咨询专业人士。</p>
-          <p>点击<b>提交测试</b>后，您将得到人格剖析图（长卷两张，短卷一张）、您作答的原始数据以及一些关键选项（这些材料均供专业人士参考，建议您保存以待后用），以及一份简略的解释。点击<b>下载结果图（PNG）</b>可以保存剖析图和基础量表分数。日后想重新计分，可以另存页面底部的原始选项。正如前文所言，请勿过分较真。</p>
+          <p>出分后您将得到人格剖析图（长卷两张，短卷一张）、您作答的原始数据、关键选项和简略解释（均供参考，建议保存）。点击<b>下载结果图（PNG）</b>可保存剖析图和基础量表分数，点击<b>导出结果（JSON）</b>可保存结构化分数与原始作答。日后想重新计分，可以另存页面底部的原始选项。正如前文所言，请勿过分较真。</p>
           <p>本测验完全<b>免费</b>，结果报告也免费。本项目由我独自开发。若本工具对您有所帮助，欢迎支持项目的后续维护。</p>
         </div>
         <div class="modal-notice-short">
           <p>请尽量使用电脑浏览器完成测验，页面和剖析图更方便查看。手机也可以完成测验并查看结果。请按实际情况作答，尽量答完每一题。</p>
-          <p>点「提交测试」可在本机查看并下载结果。若愿把作答选项和用于计分的性别提供给维护者，可另点「发送结果」。</p>
+          <p>作答会自动保存在本机。点「提交测试」仅本机出分；点「发送结果」发送作答并同时显示结果。</p>
           <p>测验和结果报告均免费。分数按近似中国常模换算，结果仅供参考。</p>
         </div>
         <p>黑猫！ :D</p>

@@ -150,9 +150,11 @@ async function snapshot(page, score) {
     }
     const results = document.getElementById('score-results');
     const charts = Object.values(Chart.instances).sort((a, b) => a.canvas.id.localeCompare(b.canvas.id));
+    const clone = results.cloneNode(true);
+    clone.querySelectorAll('#download-result-json').forEach(node => node.remove());
     return {
       gender, longform, answers: Array.from(ans), usTScores: window.__testUSScores,
-      reportText: results.textContent,
+      reportText: clone.textContent,
       tables: Array.from(results.querySelectorAll('table')).map(table =>
         Array.from(table.rows).map(row => Array.from(row.cells).map(cell => cell.textContent))),
       charts: charts.map(chart => ({ canvas: chart.canvas.id, labels: chart.data.labels,
